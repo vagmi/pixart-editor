@@ -1,4 +1,7 @@
-// @pixart/io — pure PNG codec. Node helpers live in ./node and ./project
-// (separate entries so browser bundles never pull in node:zlib / node:fs).
-export { encodePNG, decodePNG, crc32 } from "./png.js";
-export type { Inflate, Deflate, DecodedPNG } from "./png.js";
+// @pixart/io — pure entry: shared types only. Bytes in/out live in
+// platform entries: ./node (pngjs) and ./browser (platform decode, studio).
+export interface DecodedPNG {
+  width: number;
+  height: number;
+  rgba: Uint8ClampedArray;
+}

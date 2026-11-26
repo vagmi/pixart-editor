@@ -1,16 +1,24 @@
-// Node adapters for the pure codec. Browser code must NOT import this
-// module — use CompressionStream/DecompressionStream there instead.
-import { deflateSync, inflateSync } from "node:zlib";
-import type { DecodedPNG } from "./png.js";
-import { decodePNG, encodePNG } from "./png.js";
+// Node image I/O on pngjs (pure JS, no native toolchain). Handles every PNG
+// variant (gray/RGB/RGBA, interlaced) — no hand-rolled codec. Browser code
+// must NOT import this module; the studio decodes via platform APIs.
+import { PNG } from "pngjs";
+import type { DecodedPNG } from "./index.js";
 
-export const nodeDeflate = (data: Uint8Array): Uint8Array => deflateSync(data);
-export const nodeInflate = (data: Uint8Array): Uint8Array => inflateSync(data);
-
-export function encodePNGNode(width: number, height: number, rgba: Uint8ClampedArray): Uint8Array {
-  return encodePNG(width, height, rgba, nodeDeflate);
+/** Decode any PNG to 8-bit RGBA. Throws Fix: errors on bad input. */
+export function decodePNGNode(bytes: Uint8Array): DecodedPNG {
+  let png: PNG;
+  try {
+    png = PNG.sync.read(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  } catch {
+    throw new Error(`not a PNG or corrupt file. Fix: re-export the file; do not hand-edit layer PNGs.`);
+  }
+  return { width: png.width, height: png.height, rgba: new Uint8ClampedArray(png.data) };
 }
 
-export function decodePNGNode(bytes: Uint8Array): DecodedPNG {
-  return decodePNG(bytes, nodeInflate);
+/** Encode 8-bit RGBA to PNG bytes. */
+export function encodePNGNode(width: number, height: number, rgba: Uint8ClampedArray): Uint8Array {
+  if (rgba.length !== width * height * 4) throw new Error(`rgba length mismatch. Fix: pass width*height*4 bytes.`);
+  const png = new PNG({ width, height });
+  Buffer.from(rgba).copy(png.data);
+  return new Uint8Array(PNG.sync.write(png));
 }

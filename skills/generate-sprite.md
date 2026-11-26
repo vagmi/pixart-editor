@@ -22,7 +22,7 @@ New character, prop, tile, or VFX frame from a text prompt.
 2. Generate, pixelize, save:
 
 ```js
-import { makeNanoBananaProvider } from "@pixart/ai/node";
+import { makeNanoBananaProvider } from "@pixart/ai/node"; // Nano Banana = Gemini image; key from GEMINI_API_KEY
 import { pixelize } from "@pixart/ai";
 import { blankDoc, writePixartJson, saveLayerPNG, readPixartJson, loadLayerPNG } from "@pixart/io/project";
 import { existsSync } from "node:fs";

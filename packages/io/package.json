@@ -20,5 +20,8 @@
   },
   "scripts": {
     "build": "vite build && tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "pngjs": "^7.0.0"
   }
 }

@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PNG } from "pngjs";
 import { mulberry32 } from "@pixart/core";
 import { decodePNGNode, encodePNGNode } from "../src/node.js";
 import { blankDoc, loadLayerPNG, readPixartJson, saveLayerPNG, writePixartJson } from "../src/project.js";
@@ -33,6 +34,14 @@ describe("png codec", () => {
 
   it("rejects non-PNG with a Fix", () => {
     expect(() => decodePNGNode(new Uint8Array([1, 2, 3]))).toThrowError(/Fix:/);
+  });
+
+  it("decodes RGB (no alpha) as opaque", () => {
+    const p = new PNG({ width: 2, height: 2, colorType: 2 });
+    Buffer.from([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]).copy(p.data);
+    const back = decodePNGNode(new Uint8Array(PNG.sync.write(p)));
+    expect(back.width).toBe(2);
+    expect([...back.rgba]).toEqual([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]);
   });
 });
 

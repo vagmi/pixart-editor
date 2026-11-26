@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { encodePNGNode } from "@pixart/io/node";
 import { mulberry32 } from "@pixart/core";
 import { cleanupIsolated, downscaleArea, extractPalette, pixelize } from "../src/index.js";
-import { makeNanoBananaProvider } from "../src/node.js";
+import { makeNanoBananaProvider, resolveModelId } from "../src/node.js";
 
 describe("downscaleArea", () => {
   it("averages a 2x2 block", () => {
@@ -58,26 +58,34 @@ describe("pixelize", () => {
 });
 
 describe("nano banana provider", () => {
-  it("decodes the returned png (mocked fetch)", async () => {
+  it("maps friendly names to gemini model ids", () => {
+    expect(resolveModelId("nano-banana")).toBe("gemini-2.5-flash-image");
+    expect(resolveModelId("nano-banana-pro")).toBe("gemini-3-pro-image");
+    expect(resolveModelId("gemini-2.0-flash-preview-image-generation")).toBe("gemini-2.0-flash-preview-image-generation");
+  });
+
+  it("decodes inlineData from generateContent (mocked fetch)", async () => {
     const rgba = new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]);
     const png = encodePNGNode(2, 2, rgba);
     let b64 = "";
     if (typeof Buffer !== "undefined") b64 = Buffer.from(png).toString("base64");
-    const fetchFn = vi.fn(async () =>
-      Response.json({ image: b64, width: 2, height: 2 }),
-    ) as unknown as typeof fetch;
-    const provider = makeNanoBananaProvider({ apiKey: "k", endpoint: "https://x.test", fetchFn });
-    const img = await provider.generate({ prompt: "slime", width: 2, height: 2 });
+    let seenUrl = "";
+    const fetchFn = vi.fn(async (url: string) => {
+      seenUrl = url;
+      return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: b64 } }] } }] });
+    }) as unknown as typeof fetch;
+    const provider = makeNanoBananaProvider({ apiKey: "k", fetchFn });
+    const img = await provider.generate({ prompt: "pug", width: 256, height: 256 });
+    expect(seenUrl).toContain("gemini-2.5-flash-image:generateContent");
     expect(img.width).toBe(2);
     expect(img.rgba).toEqual(rgba);
     expect(fetchFn).toHaveBeenCalledOnce();
   });
 
-  it("fails fast without key/endpoint", () => {
-    const env = process.env["NANOBANANA_API_KEY"];
-    delete process.env["NANOBANANA_API_KEY"];
-    expect(() => makeNanoBananaProvider({ endpoint: "https://x.test" })).toThrowError(/Fix:/);
-    expect(() => makeNanoBananaProvider({ apiKey: "k" })).toThrowError(/Fix:/);
-    if (env) process.env["NANOBANANA_API_KEY"] = env;
+  it("fails fast without key", () => {
+    const env = process.env["GEMINI_API_KEY"];
+    delete process.env["GEMINI_API_KEY"];
+    expect(() => makeNanoBananaProvider({})).toThrowError(/Fix:/);
+    if (env) process.env["GEMINI_API_KEY"] = env;
   });
 });
