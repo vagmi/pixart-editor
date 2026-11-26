@@ -36,3 +36,7 @@ output the studio (TS/React) can consume.
 - If a sandbox lacks network for `npm install`, the checked-in `src/` is
   still readable, but running tests needs the install. Acceptable: all target
   sandboxes (Claude Code, Codex) have network.
+- **Vite lib builds default to browser externals**: any package importing
+  `node:*` or another workspace must set
+  `rollupOptions.external: [/^node:/, /^@pixart\//]` or the output silently
+  bundles a dead `__vite-browser-external` stub (caught 2026-11-26).
