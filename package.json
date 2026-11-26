@@ -1,0 +1,19 @@
+<CONTENT>
+{
+  "name": "pixart-editor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "node --test packages/*/test/*.test.js",
+    "check": "node bin/pixart.js check --json"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
+</CONTENT>

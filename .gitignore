@@ -1,0 +1,15 @@
+<CONTENT>
+node_modules/
+dist/
+build/
+.next/
+coverage/
+.hyperframes/
+*.log
+.DS_Store
+apps/studio/dist/
+apps/studio/node_modules/
+packages/*/dist/
+out/
+renders/
+</CONTENT>
