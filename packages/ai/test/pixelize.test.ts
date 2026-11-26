@@ -10,6 +10,13 @@ describe("downscaleArea", () => {
     const out = downscaleArea(src, 2, 2, 1, 1);
     expect([...out]).toEqual([64, 0, 0, 255]);
   });
+
+  it("ignores transparent pixels in rgb, records coverage in alpha", () => {
+    // Half red opaque, half transparent: rgb stays pure red, alpha ~50%.
+    const src = new Uint8ClampedArray([255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0]);
+    const out = downscaleArea(src, 2, 2, 1, 1);
+    expect([...out]).toEqual([255, 0, 0, 128]);
+  });
 });
 
 describe("extractPalette", () => {
@@ -54,6 +61,25 @@ describe("pixelize", () => {
       palette: [[0, 0, 0, 0], [255, 0, 0, 255], [0, 255, 0, 255]],
     });
     expect([...out.indices]).toEqual([1, 2, 1, 1]);
+  });
+
+  it("clean mode snaps semi-transparent to clear and compacts", () => {
+    // 2x2: opaque red, semi-transparent red, opaque green, transparent.
+    const src = new Uint8ClampedArray([255, 0, 0, 255, 255, 0, 0, 100, 0, 255, 0, 255, 0, 0, 0, 0]);
+    const out = pixelize(src, 2, 2, { outW: 2, outH: 2, mode: "clean", cleanup: false });
+    expect(out.palette[0]).toEqual([0, 0, 0, 0]);
+    expect(out.palette.every((c, i) => i === 0 || (c[3] ?? 255) === 255)).toBe(true);
+    const redrawn = Array.from(out.indices, (v) => out.palette[v]);
+    expect(redrawn[1]).toEqual([0, 0, 0, 0]); // semi red -> clear
+    expect(redrawn[0]).toEqual([255, 0, 0, 255]);
+  });
+
+  it("index 0 is transparent in every mode", () => {
+    const src = new Uint8ClampedArray([10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 0, 0, 0, 0]);
+    for (const mode of ["faithful", "clean"] as const) {
+      const out = pixelize(src, 2, 2, { outW: 2, outH: 2, mode, cleanup: false });
+      expect(out.palette[0]).toEqual([0, 0, 0, 0]);
+    }
   });
 });
 

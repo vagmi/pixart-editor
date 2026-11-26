@@ -52,21 +52,9 @@ const keyed = new Uint8ClampedArray(img.rgba);
   }
 }
 
-// 3. Pixelize + guarantee palette[0] is transparent (bake's clear index).
-const px = pixelize(keyed, img.width, img.height, { outW: 48, outH: 48, mode: "faithful", maxColors: 16 });
-if (px.palette[0]?.[3] !== 0) {
-  px.palette.unshift([0, 0, 0, 0]);
-  px.indices = px.indices.map((v) => v + 1);
-}
-// Collapse semi-transparent palette entries to clear: bake and pinhole-fill
-// treat index 0 as the only transparent value, and the GIF encoder keyes
-// alpha < 128 the same way. Keeps all three consistent.
-for (let i = 1; i < px.palette.length; i++) {
-  if (px.palette[i][3] < 128) {
-    px.palette[i] = [0, 0, 0, 0];
-    px.indices = px.indices.map((v) => (v === i ? 0 : v));
-  }
-}
+// 3. Pixelize. Clean mode snaps alpha to binary, compacts the palette, and
+// guarantees index 0 is the only transparent value (bake's clear index).
+const px = pixelize(keyed, img.width, img.height, { outW: 48, outH: 48, mode: "clean", maxColors: 16 });
 console.log(`pixelized: ${px.width}x${px.height}, palette: ${px.palette.length}`);
 const palette = makePalette(px.palette);
 const W = px.width;
@@ -84,10 +72,19 @@ const facesRight = mass(24, 48) >= mass(0, 24);
 console.log(`faces ${facesRight ? "right" : "left"}`);
 const mx = (x) => (facesRight ? x : W - 1 - x);
 const block = (x, y, w, h) => ({ x: Math.min(mx(x), mx(x + w - 1)), y, w, h });
-const REAR = block(10, 26, 10, 20);
-const FRONT = block(28, 26, 10, 20);
-const HIP = { x: mx(15), y: 28 };
-const SHOULDER = { x: mx(32), y: 28 };
+// Leg blocks start at y28, just below the belly/tail overlap: everything
+// above stays body, so the tail can never be sliced into a leg layer and
+// detach. Pivots sit 1px into the block; the seam hides in solid belly fur
+// where both sides barely move.
+// Leg coverage starts 2px above the pivot (rows hidden behind the body);
+// the punched hole starts AT the pivot row. Rotating about the pivot then
+// always maps hole pixels into solid leg, so no slit opens at the seam.
+const REAR = block(10, 27, 10, 20);
+const FRONT = block(28, 27, 10, 20);
+const REAR_HOLE = block(10, 29, 10, 17);
+const FRONT_HOLE = block(28, 29, 10, 17);
+const HIP = { x: mx(15), y: 29 };
+const SHOULDER = { x: mx(32), y: 29 };
 const CHEST = { x: 24, y: 26 };
 
 function luminanceAt(idx, x, y) {
@@ -132,9 +129,9 @@ addBuf("body", (() => {
   const b = makePixelBuffer(W, H, 0);
   b.data.set(px.indices);
   // Punch leg-shaped holes: leg pixels live only in the leg layers behind.
-  // (Rect tops overlap belly fur — those pixels are duplicated behind, where
-  // rotation about the nearby pivot keeps them covered.)
-  for (const r of [REAR, FRONT]) {
+  // The hole starts at the pivot row while leg coverage extends 2px above
+  // it, so rotation never opens a slit at the seam.
+  for (const r of [REAR_HOLE, FRONT_HOLE]) {
     for (let y = r.y; y < r.y + r.h; y++) {
       for (let x = r.x; x < r.x + r.w; x++) {
         if (b.get(x, y) !== 0) b.set(x, y, 0);

@@ -45,7 +45,9 @@ function clamp8(v: number): number {
   return Math.max(0, Math.min(255, Math.round(v)));
 }
 
-/** Area-average downscale (box filter). Deterministic, no ringing. */
+/** Area-average downscale (box filter). RGB averages opaque pixels only
+ * (transparent black must not bleed into fur as dark fringe); alpha records
+ * opaque coverage, so clean mode can snap a hard edge. Deterministic. */
 export function downscaleArea(src: Uint8ClampedArray, srcW: number, srcH: number, dstW: number, dstH: number): Uint8ClampedArray {
   const out = new Uint8ClampedArray(dstW * dstH * 4);
   const sx = srcW / dstW;
@@ -56,16 +58,22 @@ export function downscaleArea(src: Uint8ClampedArray, srcW: number, srcH: number
       const x1 = Math.max(x0 + 1, Math.floor((x + 1) * sx));
       const y0 = Math.floor(y * sy);
       const y1 = Math.max(y0 + 1, Math.floor((y + 1) * sy));
-      let r = 0, g = 0, b = 0, a = 0, n = 0;
+      let r = 0, g = 0, b = 0, opaque = 0, n = 0;
       for (let j = y0; j < y1 && j < srcH; j++) {
         for (let i = x0; i < x1 && i < srcW; i++) {
           const k = (j * srcW + i) * 4;
-          r += src[k]!; g += src[k + 1]!; b += src[k + 2]!; a += src[k + 3]!;
           n++;
+          if (src[k + 3]! >= 128) {
+            r += src[k]!; g += src[k + 1]!; b += src[k + 2]!;
+            opaque++;
+          }
         }
       }
       const k = (y * dstW + x) * 4;
-      out[k] = clamp8(r / n); out[k + 1] = clamp8(g / n); out[k + 2] = clamp8(b / n); out[k + 3] = clamp8(a / n);
+      out[k] = opaque ? clamp8(r / opaque) : 0;
+      out[k + 1] = opaque ? clamp8(g / opaque) : 0;
+      out[k + 2] = opaque ? clamp8(b / opaque) : 0;
+      out[k + 3] = clamp8((255 * opaque) / n);
     }
   }
   return out;
@@ -131,5 +139,41 @@ export function pixelize(src: Uint8ClampedArray, srcW: number, srcH: number, opt
     indices[i] = pal.nearestIndex([small[i * 4]!, small[i * 4 + 1]!, small[i * 4 + 2]!, small[i * 4 + 3]!]);
   }
   const cleanup = opts.cleanup ?? mode === "clean";
-  return { width: outW, height: outH, indices: cleanup ? cleanupIsolated(indices, outW, outH) : indices, palette: pal.colors() };
+  let finalPalette = pal.colors();
+  let finalIndices = cleanup ? cleanupIsolated(indices, outW, outH) : indices;
+  if (mode === "clean") {
+    // Snap alpha to binary (transparent or opaque) and compact the palette.
+    // Downscaling leaves semi-transparent edge pixels on assorted indices;
+    // without this they render near-invisible (alpha < 128) yet count as
+    // covered, defeating pinhole-fill and leaving white-fringe specks.
+    const map = new Map<string, number>();
+    const snapped: RGBA[] = [[0, 0, 0, 0]];
+    map.set("0,0,0,0", 0);
+    const remapped = new Uint8Array(finalIndices.length);
+    for (let i = 0; i < finalIndices.length; i++) {
+      const c = finalPalette[finalIndices[i]]!;
+      const k = (c[3] ?? 255) < 128 ? "0,0,0,0" : `${c[0]},${c[1]},${c[2]},255`;
+      let ni = map.get(k);
+      if (ni === undefined) {
+        ni = snapped.length;
+        map.set(k, ni);
+        const [r, g, b] = k.split(",").map(Number);
+        snapped.push([r!, g!, b!, ni === 0 ? 0 : 255]);
+      }
+      remapped[i] = ni;
+    }
+    finalPalette = snapped;
+    finalIndices = remapped;
+  }
+  // Bake treats index 0 as clear: transparent always rides first.
+  const t = finalPalette.findIndex((c) => (c[3] ?? 255) === 0);
+  if (t > 0) {
+    const [tr] = finalPalette.splice(t, 1);
+    finalPalette.unshift(tr!);
+    finalIndices = finalIndices.map((v) => (v === 0 ? t : v === t ? 0 : v));
+  } else if (t === -1) {
+    finalPalette.unshift([0, 0, 0, 0]);
+    finalIndices = finalIndices.map((v) => v + 1);
+  }
+  return { width: outW, height: outH, indices: finalIndices, palette: finalPalette };
 }
