@@ -60,6 +60,53 @@ const palette = makePalette(px.palette);
 const W = px.width;
 const H = px.height;
 
+// Painted backdrop (static layers, composited under the pug). Colors are
+// appended to the project palette so baked frames index them exactly.
+{
+  const SKY = [[111, 168, 220, 255], [141, 190, 230, 255], [173, 213, 240, 255]];
+  for (const c of [...SKY, [255, 255, 255, 255], [220, 235, 245, 255], [255, 220, 90, 255], [125, 190, 95, 255], [93, 164, 73, 255], [74, 138, 60, 255]]) palette.add(c);
+}
+const bgRGBA = (x, y) => {
+  if (y >= 36) return [93, 164, 73, 255]; // ground base (lip + speckles below)
+  if (y < 12) return [111, 168, 220, 255];
+  if (y < 25) return [141, 190, 230, 255];
+  return [173, 213, 240, 255];
+};
+const paintBG = () => {
+  const buf = makePixelBuffer(W, H, 0);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      buf.set(x, y, palette.nearestIndex(bgRGBA(x, y)));
+    }
+  }
+  // sun top-left
+  for (let y = 2; y <= 5; y++) for (let x = 2; x <= 5; x++) buf.set(x, y, palette.nearestIndex([255, 220, 90, 255]));
+  buf.set(3, 3, palette.nearestIndex([255, 240, 170, 255]));
+  buf.set(4, 3, palette.nearestIndex([255, 240, 170, 255]));
+  buf.set(3, 4, palette.nearestIndex([255, 240, 170, 255]));
+  // clouds: two flat blobs with shaded underbellies
+  const cloud = (x0, y0, w) => {
+    for (let x = x0; x < x0 + w; x++) {
+      buf.set(x, y0, palette.nearestIndex([255, 255, 255, 255]));
+      buf.set(x, y0 + 1, palette.nearestIndex([255, 255, 255, 255]));
+    }
+    buf.set(x0, y0, palette.nearestIndex([220, 235, 245, 255]));
+    buf.set(x0 + w - 1, y0, palette.nearestIndex([220, 235, 245, 255]));
+    for (let x = x0 + 1; x < x0 + w - 1; x++) buf.set(x, y0 + 2, palette.nearestIndex([220, 235, 245, 255]));
+  };
+  cloud(8, 8, 8);
+  cloud(32, 13, 10);
+  // grass lip + seeded speckles
+  for (let x = 0; x < W; x++) buf.set(x, 36, palette.nearestIndex([125, 190, 95, 255]));
+  let s = 1234567;
+  const rnd = () => (s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff;
+  for (let y = 37; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (rnd() < 0.09) buf.set(x, y, palette.nearestIndex([74, 138, 60, 255]));
+    }
+  }
+  return buf;
+};
 // 4. Leg blocks. The model doesn't always honor "facing right", so detect the
 // head side (top-half mass) and mirror the cut lines if it faces left.
 // Each block is shade-split: darker half = far-side leg (behind body).
@@ -123,6 +170,7 @@ const addBuf = (name, buf) => {
   l.buffer.data.set(buf.data);
   return l;
 };
+addBuf("bg", paintBG());
 addBuf("legR_far", rear.far);
 addBuf("legF_far", front.far);
 addBuf("body", (() => {
@@ -192,8 +240,12 @@ const gallop = bakeFrames(gallopClip, gallopOrigins);
 
 // 6. Export.
 const dir = join(OUT, "gait");
-writeGIF(dir, "walk.gif", walk.map((f) => ({ rgba: f.rgba, delayCs: 12 })), { width: W, height: H, palette: px.palette, loop: 0 });
-writeGIF(dir, "gallop.gif", gallop.map((f) => ({ rgba: f.rgba, delayCs: 8 })), { width: W, height: H, palette: px.palette, loop: 0 });
+writeGIF(dir, "walk.gif", walk.map((f) => ({ rgba: f.rgba, delayCs: 12 })), {
+  width: W, height: H, palette: palette.colors(), loop: 0,
+});
+writeGIF(dir, "gallop.gif", gallop.map((f) => ({ rgba: f.rgba, delayCs: 8 })), {
+  width: W, height: H, palette: palette.colors(), loop: 0,
+});
 writeSheet(join(dir, "walk-sheet"), walk, 4);
 writeSheet(join(dir, "gallop-sheet"), gallop, 4);
 writeFramesPNG(join(dir, "walk-frames"), "walk", walk);
