@@ -19,9 +19,12 @@ const PROMPT =
   "high contrast, all four paws clearly separated and visible, curled tail, " +
   "centered on a solid flat magenta background (#FF00FF), no shadow, no text, square composition";
 
-// Output size. 96 keeps eyes and paws readable; geometry below scales.
-const SIZE = 96;
+// Output size. Minimum 128 (see skills/generate-sprite.md); geometry scales.
+const SIZE = 128;
 const K = SIZE / 48;
+// Background scene is opt-in (BG=1). Default is transparent: frames composite
+// only sprite layers, so sheets stay clean for engine slicing.
+const WITH_BG = process.env["BG"] === "1";
 
 // 1. Source: cached or generated (FORCE_REGEN=1 for a new roll).
 let img;
@@ -66,9 +69,9 @@ const palette = makePalette(px.palette);
 const W = px.width;
 const H = px.height;
 
-// Painted backdrop (static layers, composited under the pug). Colors are
-// appended to the project palette so baked frames index them exactly.
-{
+// Painted backdrop (opt-in via BG=1). Colors are appended to the project
+// palette so baked frames index them exactly.
+if (WITH_BG) {
   const SKY = [[111, 168, 220, 255], [141, 190, 230, 255], [173, 213, 240, 255]];
   for (const c of [...SKY, [255, 255, 255, 255], [220, 235, 245, 255], [255, 220, 90, 255], [125, 190, 95, 255], [93, 164, 73, 255], [74, 138, 60, 255]]) palette.add(c);
 }
@@ -178,7 +181,7 @@ const addBuf = (name, buf) => {
   l.buffer.data.set(buf.data);
   return l;
 };
-addBuf("bg", paintBG());
+if (WITH_BG) addBuf("bg", paintBG());
 addBuf("legR_far", rear.far);
 addBuf("legF_far", front.far);
 addBuf("body", (() => {

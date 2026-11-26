@@ -12,7 +12,7 @@ New character, prop, tile, or VFX frame from a text prompt.
 
 - `prompt` — e.g. "green slime monster, side view, 2d game sprite"
 - `size` — source render size, e.g. 256x256 (models render big; we shrink)
-- `out` — target pixel size, e.g. 32x32 (cap 512x512 per plan)
+- `out` — target pixel size, minimum **128x128** (eyes and paws don't survive smaller; cap 512x512 per plan)
 - `spriteDir` — e.g. `assets/slime` (holds `sprite.pixart.json` + `layers/`)
 - `layer` — layer name, e.g. `body`
 
@@ -57,9 +57,10 @@ function rgbaFrom(px, doc) {
 ```
 
 3. Outline + verify: model renders downscale soft, so run `addOutline`
-   (dark silhouette, appended to palette) — required below 96px, recommended
-   always — then verify: `loadLayerPNG(spriteDir, file)` decodes; log
-   width/height/palette size.
+   (dark silhouette, appended to palette) — then verify:
+   `loadLayerPNG(spriteDir, file)` decodes; log width/height/palette size.
+   Generate masters at >= 128x128 (`outW`/`outH`); downscale only for engine
+   export variants, never for the master.
 4. Report: prompt, seed, palette size (+1 for outline), layer file. Seeds make reruns reproducible.
 
 ## Rules

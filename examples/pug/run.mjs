@@ -50,7 +50,7 @@ const keyed = new Uint8ClampedArray(img.rgba);
 }
 
 // 3. Pixelize.
-const px = pixelize(keyed, img.width, img.height, { outW: 48, outH: 48, mode: "faithful", maxColors: 16 });
+const px = pixelize(keyed, img.width, img.height, { outW: 128, outH: 128, mode: "faithful", maxColors: 20 });
 console.log(`pixelized: ${px.width}x${px.height}, palette: ${px.palette.length}`);
 const palette = makePalette(px.palette);
 const rgbaOf = (indices) => {

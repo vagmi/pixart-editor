@@ -51,5 +51,6 @@ writeFramesPNG("out/frames", "idle", frames);
 ## Rules
 
 - All frames in one sheet/sequence must share dimensions — bake enforces this.
+  Source sprites at >= 128x128 so sheet cells stay readable (see generate-sprite).
 - GIF palette cap is 256; quantize the project palette first if larger.
 - Exported files are build output: never hand-edit, always re-bake.
