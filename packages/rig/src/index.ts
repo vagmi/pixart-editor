@@ -5,3 +5,5 @@ export { solveFABRIK, solveTwoBone } from "./solvers.js";
 export type { SolveOptions, TwoBoneSolution } from "./solvers.js";
 export { makeClip, poseAt, bakeClip } from "./anim.js";
 export type { Clip } from "./anim.js";
+export { bakePose } from "./bake.js";
+export type { SkinBinding } from "./bake.js";

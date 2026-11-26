@@ -13,5 +13,8 @@ export default defineConfig({
     },
     outDir: "dist",
     target: "node22",
+    rollupOptions: {
+      external: [/^node:/, /^@pixart\//],
+    },
   },
 });
