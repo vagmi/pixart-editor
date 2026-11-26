@@ -187,16 +187,11 @@ addBuf("legF_far", front.far);
 addBuf("body", (() => {
   const b = makePixelBuffer(W, H, 0);
   b.data.set(px.indices);
-  // Punch leg-shaped holes: leg pixels live only in the leg layers behind.
-  // The hole starts at the pivot row while leg coverage extends 2px above
-  // it, so rotation never opens a slit at the seam.
-  for (const r of [REAR_HOLE, FRONT_HOLE]) {
-    for (let y = r.y; y < r.y + r.h; y++) {
-      for (let x = r.x; x < r.x + r.w; x++) {
-        if (b.get(x, y) !== 0) b.set(x, y, 0);
-      }
-    }
-  }
+  // NOTE: no holes punched. The body keeps its source leg pixels (static);
+  // swinging leg layers show only where the body is transparent, i.e. the
+  // leg reads as attached at the belly line where the hip pivots sit.
+  // A static hole would misalign under rotation and open slits — this
+  // dynamic coverage can't gap by construction.
   return b;
 })());
 addBuf("legR_near", rear.near);
