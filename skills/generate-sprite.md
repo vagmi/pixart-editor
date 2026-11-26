@@ -56,8 +56,11 @@ function rgbaFrom(px, doc) {
 }
 ```
 
-3. Verify: `loadLayerPNG(spriteDir, file)` decodes; log width/height/palette size.
-4. Report: prompt, seed, palette size, layer file. Seeds make reruns reproducible.
+3. Outline + verify: model renders downscale soft, so run `addOutline`
+   (dark silhouette, appended to palette) — required below 96px, recommended
+   always — then verify: `loadLayerPNG(spriteDir, file)` decodes; log
+   width/height/palette size.
+4. Report: prompt, seed, palette size (+1 for outline), layer file. Seeds make reruns reproducible.
 
 ## Rules
 
