@@ -4,6 +4,7 @@ build/
 .next/
 coverage/
 .hyperframes/
+.playwright-cli/
 *.log
 .DS_Store
 apps/studio/dist/
