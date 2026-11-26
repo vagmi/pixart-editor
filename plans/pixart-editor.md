@@ -1,4 +1,3 @@
-<CONTENT>
 # Pixart Editor — Plan
 
 ## Goal
@@ -104,4 +103,3 @@ my-game-assets/
 - AI output rarely looks like real pixel art (soft edges, color sprawl) → mitigated by pixelize pipeline + Faithful/Clean modes, not by prompt alone.
 - IK on chunky pixels shimmers → integer-snap + step interpolation defaults, rigid-region skinning first.
 - Scope creep into hosted multiplayer → explicitly out of scope; collab = git + files.
-</CONTENT>

@@ -1,4 +1,3 @@
-<CONTENT>
 node_modules/
 dist/
 build/
@@ -12,4 +11,3 @@ apps/studio/node_modules/
 packages/*/dist/
 out/
 renders/
-</CONTENT>

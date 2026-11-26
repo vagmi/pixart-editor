@@ -1,4 +1,3 @@
-<CONTENT>
 # ADR 0001: Libraries and Tooling
 
 Date: 2026-11-26 · Status: accepted
@@ -73,4 +72,3 @@ on disk are the contract; the studio is a preview over them. No hosted app.
   golden-tested.
 - Adding any dependency requires a new ADR entry justifying why stdlib + a
   few lines of code could not do it.
-</CONTENT>

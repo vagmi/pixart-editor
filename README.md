@@ -1,4 +1,3 @@
-<CONTENT>
 # pixart-editor
 
 AI-enabled pixel art editor for games and motion video — local-first, agent-friendly.
@@ -27,4 +26,3 @@ npm test
 - `skills/` — agent skills (planned)
 - `plans/` — tracked roadmap (source of truth for humans + agents)
 - `docs/adr/` — architecture decision records
-</CONTENT>

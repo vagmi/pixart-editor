@@ -1,4 +1,3 @@
-<CONTENT>
 {
   "name": "pixart-editor",
   "version": "0.0.0",
@@ -16,4 +15,3 @@
     "node": ">=22"
   }
 }
-</CONTENT>
