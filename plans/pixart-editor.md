@@ -71,10 +71,14 @@ checks passing (`npm run build`, `npm test`).
 
 ## Not started (next session picks up here)
 
-1. **Studio (`apps/studio`)** — Vite + React + TS, `npx pixart-studio`
-   over a project dir: canvas (Canvas2D, smoothing off), layers, rig/IK
-   drag, timeline, generate panel, export panel, `check` linter.
-   Then `bin/pixart.js studio` launcher.
+1. **Studio (`apps/studio`) — Stage 0–1 landed (2026-11-26).** Vite + React +
+   TS, dev-server `/api/*` file bridge (`server/handlers.mjs` shared with the
+   future prod server), `@pixart/io/browser` platform PNG codec, canvas
+   (Canvas2D, smoothing off) + layers + palette panels with pencil/eraser,
+   save roundtrip verified byte-identical, `bin/pixart.js studio <dir>`
+   launcher. Next: rig overlay + full editing (needs `PixartDoc.rig` schema
+   extension), timeline, generate proxy, export/check panels, Playwright
+   goldens (see `.slop/plans/studio.md`).
 2. **Playwright visual tests** — studio smoke + golden canvas shots once
    the studio exists (CLI available, browsers not yet installed).
 3. **Docs** — `docs/file-format.md`, `agent-guide.md`, provider setup;

@@ -11,6 +11,7 @@ export default defineConfig({
         index: resolve(dir, "src/index.ts"),
         node: resolve(dir, "src/node.ts"),
         project: resolve(dir, "src/project.ts"),
+        browser: resolve(dir, "src/browser.ts"),
       },
       formats: ["es"],
     },

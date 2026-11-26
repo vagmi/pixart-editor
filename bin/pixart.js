@@ -12,8 +12,8 @@ function out(obj, text) {
 
 function help() {
   out(
-    { ok: true, commands: ["init", "check", "version"] },
-    `pixart — local pixel-art toolkit\n\n  node bin/pixart.js init <dir>     scaffold a project tree\n  node bin/pixart.js check [--json]  validate the project tree\n  node bin/pixart.js --help           this help\n`,
+    { ok: true, commands: ["init", "check", "studio", "version"] },
+    `pixart — local pixel-art toolkit\n\n  node bin/pixart.js init <dir>     scaffold a project tree\n  node bin/pixart.js check [--json]  validate the project tree\n  node bin/pixart.js studio <sprite-dir> [--port N]  open the local studio\n  node bin/pixart.js --help           this help\n`,
   );
 }
 
@@ -51,6 +51,35 @@ if (cmd === "version") {
     process.exit(1);
   }
   out({ ok: true }, "ok");
+} else if (cmd === "studio") {
+  const { existsSync } = await import("node:fs");
+  const { resolve, dirname } = await import("node:path");
+  const { spawn } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const portFlag = rest.indexOf("--port");
+  const portValue = portFlag === -1 ? undefined : rest[portFlag + 1];
+  const port = portValue ?? "5174";
+  const rawDir = rest.find((a) => !a.startsWith("--") && a !== portValue);
+  const dir = resolve(rawDir ?? "");
+  if (!rawDir || !existsSync(dir)) {
+    const msg = `bad sprite dir: ${rawDir ?? "(missing)"}. Fix: pass a dir holding sprite.pixart.json (try \`node bin/pixart.js init <dir>\`).`;
+    if (asJson) console.log(JSON.stringify({ ok: false, error: msg }));
+    else console.error(msg);
+    process.exit(1);
+  }
+  const studioDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "apps", "studio");
+  if (!existsSync(studioDir)) {
+    const msg = `studio not installed at ${studioDir}. Fix: pull the latest main; apps/studio ships with the repo.`;
+    if (asJson) console.log(JSON.stringify({ ok: false, error: msg }));
+    else console.error(msg);
+    process.exit(1);
+  }
+  const url = `http://localhost:${port}/?dir=${encodeURIComponent(dir)}`;
+  out({ ok: true, url, dir }, `pixart studio → ${url}\nFix: n/a — keep this running; Ctrl-C to stop.`);
+  if (!asJson) {
+    const child = spawn("npx", ["-y", "vite", "--port", port], { cwd: studioDir, stdio: "inherit" });
+    child.on("exit", (code) => process.exit(code ?? 0));
+  }
 } else {
   const msg = `unknown command: ${cmd}. Fix: run \`node bin/pixart.js --help\`.`;
   if (asJson) console.log(JSON.stringify({ ok: false, error: msg }));
