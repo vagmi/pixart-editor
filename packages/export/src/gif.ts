@@ -13,7 +13,9 @@ function tableSize(n: number): number {
   return s;
 }
 
-/** Map RGBA to palette indices; alpha < 128 -> index 0 (transparent). */
+/** Map RGBA to palette indices; alpha < 128 -> index 0 (transparent).
+ * Opaque pixels only match opaque entries: without that guard a pure-black
+ * pixel ties (0,0,0,0) at distance 0 and vanishes into transparency. */
 export function toIndices(rgba: Uint8ClampedArray, palette: RGBA[]): Uint8Array {
   const out = new Uint8Array(rgba.length / 4);
   for (let i = 0; i < out.length; i++) {
@@ -25,6 +27,7 @@ export function toIndices(rgba: Uint8ClampedArray, palette: RGBA[]): Uint8Array 
     let bestD = Infinity;
     for (let p = 0; p < palette.length; p++) {
       const c = palette[p]!;
+      if ((c[3] ?? 255) < 128) continue;
       const dr = c[0] - rgba[i * 4]!;
       const dg = c[1] - rgba[i * 4 + 1]!;
       const db = c[2] - rgba[i * 4 + 2]!;

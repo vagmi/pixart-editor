@@ -114,6 +114,16 @@ function frame4(pattern: number[]): { rgba: Uint8ClampedArray; delayCs: number }
   return { rgba, delayCs: 10 };
 }
 
+describe("toIndices", () => {
+  it("never maps opaque pixels to transparent entries", () => {
+    const pal: RGBA[] = [[0, 0, 0, 0], [0, 0, 0, 255], [255, 0, 0, 255]];
+    // Pure black, fully opaque: ties transparent at RGB distance 0, must win opaque.
+    expect(toIndices(new Uint8ClampedArray([0, 0, 0, 255]), pal)).toEqual(new Uint8Array([1]));
+    expect(toIndices(new Uint8ClampedArray([0, 0, 0, 0]), pal)).toEqual(new Uint8Array([0]));
+    expect(toIndices(new Uint8ClampedArray([250, 5, 5, 255]), pal)).toEqual(new Uint8Array([2]));
+  });
+});
+
 describe("packGrid", () => {
   it("lays frames out and records meta", () => {
     const f = (n: string) => ({ name: n, rgba: new Uint8ClampedArray(2 * 2 * 4).fill(7), w: 2, h: 2 });
