@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeNanoBananaProvider } from "@pixart/ai/node";
 import { pixelize } from "@pixart/ai";
-import { makeLayerStack, makePixelBuffer, makePalette } from "@pixart/core";
+import { makeLayerStack, makePixelBuffer, makePalette, closePinholes } from "@pixart/core";
 import { decodePNGNode, encodePNGNode } from "@pixart/io/node";
 import { bakeClip, bakePose, makeClip, poseAt } from "@pixart/rig";
 import { writeFramesPNG, writeGIF, writeSheet } from "@pixart/export/node";
@@ -57,6 +57,15 @@ const px = pixelize(keyed, img.width, img.height, { outW: 48, outH: 48, mode: "f
 if (px.palette[0]?.[3] !== 0) {
   px.palette.unshift([0, 0, 0, 0]);
   px.indices = px.indices.map((v) => v + 1);
+}
+// Collapse semi-transparent palette entries to clear: bake and pinhole-fill
+// treat index 0 as the only transparent value, and the GIF encoder keyes
+// alpha < 128 the same way. Keeps all three consistent.
+for (let i = 1; i < px.palette.length; i++) {
+  if (px.palette[i][3] < 128) {
+    px.palette[i] = [0, 0, 0, 0];
+    px.indices = px.indices.map((v) => (v === i ? 0 : v));
+  }
 }
 console.log(`pixelized: ${px.width}x${px.height}, palette: ${px.palette.length}`);
 const palette = makePalette(px.palette);
@@ -155,6 +164,7 @@ const bindings = [
 const bakeFrames = (clip, origins) =>
   bakeClip(clip).map((pose, i) => {
     const flat = bakePose(stack, bones, {}, pose, bindings, origins[i]);
+    closePinholes(flat);
     return { name: `f${i}`, rgba: flat.toRGBA(palette), w: flat.width, h: flat.height };
   });
 

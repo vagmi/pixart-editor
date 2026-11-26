@@ -165,8 +165,42 @@ export function makePixelBuffer(width: number, height: number, fillIndex = 0): P
   };
 }
 
-export function makeLayerStack(width: number, height: number, palette: Palette): LayerStack {
-  const layers: Layer[] = [];
+/**
+ * Close 1px transparent pinholes left when layers rotate about different
+ * pivots (body hole edge vs leg edge separate by a pixel). Fills index-0
+ * pixels whose 4-neighbors are all opaque, iterating to fixpoint. Genuine
+ * gaps (connected to the background) always have a transparent neighbor,
+ * so silhouettes are untouched.
+ */
+export function closePinholes(buf: PixelBuffer): void {
+  for (let iter = 0; iter < 8; iter++) {
+    let filled = 0;
+    const snapshot = Uint8Array.from(buf.data);
+    const at = (x: number, y: number): number => snapshot[y * buf.width + x]!;
+    for (let y = 0; y < buf.height; y++) {
+      for (let x = 0; x < buf.width; x++) {
+        if (at(x, y) !== 0) continue;
+        const nbs: number[] = [];
+        if (x > 0) nbs.push(at(x - 1, y));
+        if (x < buf.width - 1) nbs.push(at(x + 1, y));
+        if (y > 0) nbs.push(at(x, y - 1));
+        if (y < buf.height - 1) nbs.push(at(x, y + 1));
+        if (nbs.length === 4 && nbs.every((n) => n !== 0)) {
+          const freq = new Map<number, number>();
+          for (const n of nbs) freq.set(n, (freq.get(n) ?? 0) + 1);
+          let best = nbs[0]!;
+          let bestN = -1;
+          for (const [c, n] of freq) if (n > bestN) { best = c; bestN = n; }
+          buf.set(x, y, best);
+          filled++;
+        }
+      }
+    }
+    if (filled === 0) return;
+  }
+}
+
+export function makeLayerStack(width: number, height: number, palette: Palette): LayerStack {  const layers: Layer[] = [];
 
   const composite = (): PixelBuffer => {
     const out = makePixelBuffer(width, height, 0);

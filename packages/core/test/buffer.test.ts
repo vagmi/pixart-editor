@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { makePixelBuffer, makePalette, makeLayerStack, mulberry32 } from "../src/index.js";
+import { makePixelBuffer, makePalette, makeLayerStack, mulberry32, closePinholes } from "../src/index.js";
 
 describe("pixel buffer", () => {
   it("get/set clamps to bounds", () => {
@@ -76,5 +76,22 @@ describe("rng", () => {
     const a = mulberry32(42);
     const b = mulberry32(42);
     expect(a()).toBe(b());
+  });
+});
+
+describe("closePinholes", () => {
+  it("fills fully-enclosed transparent pixels", () => {
+    const buf = makePixelBuffer(3, 3, 1);
+    buf.set(1, 1, 0);
+    closePinholes(buf);
+    expect(buf.get(1, 1)).toBe(1);
+  });
+
+  it("leaves silhouette and genuine gaps alone", () => {
+    const buf = makePixelBuffer(4, 1, 0);
+    buf.set(0, 0, 1);
+    buf.set(3, 0, 1);
+    closePinholes(buf);
+    expect([...buf.data]).toEqual([1, 0, 0, 1]);
   });
 });
