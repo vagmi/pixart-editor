@@ -12,6 +12,8 @@ export interface BoneDef {
   /** Rest absolute angle (radians). */
   restAngle: number;
   length: number;
+  /** Rest offset from the parent tip (world axes). Lets siblings pivot apart. */
+  offset?: Vec;
   /** Clamp range for pose deltas (radians). */
   minAngle: number;
   maxAngle: number;
@@ -53,7 +55,10 @@ function orderBones(bones: BoneDef[]): BoneDef[] {
 export function forwardKinematics(bones: BoneDef[], pose: Pose, origin: Vec = { x: 0, y: 0 }): Record<string, BonePlacement> {
   const out: Record<string, BonePlacement> = {};
   for (const b of orderBones(bones)) {
-    const base = b.parent ? out[b.parent]!.tip : { ...origin };
+    const anchor = b.parent ? out[b.parent]!.tip : origin;
+    const ox = b.offset?.x ?? 0;
+    const oy = b.offset?.y ?? 0;
+    const base = { x: anchor.x + ox, y: anchor.y + oy };
     const angle = b.restAngle + clampDelta(b, pose[b.id] ?? 0);
     const tip = { x: base.x + Math.cos(angle) * b.length, y: base.y + Math.sin(angle) * b.length };
     out[b.id] = { base, tip, angle };

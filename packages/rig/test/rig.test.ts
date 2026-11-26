@@ -26,6 +26,17 @@ describe("forward kinematics", () => {
     const fk = forwardKinematics(bones, { b: 10 });
     expect(fk["b"]!.angle).toBeCloseTo(0.5);
   });
+
+  it("offsets sibling bases from the parent tip", () => {
+    const bones: BoneDef[] = [
+      { id: "root", parent: null, restAngle: 0, length: 0, minAngle: -1, maxAngle: 1 },
+      { id: "a", parent: "root", restAngle: 0, length: 4, offset: { x: 10, y: 0 }, minAngle: -1, maxAngle: 1 },
+      { id: "b", parent: "root", restAngle: 0, length: 4, offset: { x: 0, y: 6 }, minAngle: -1, maxAngle: 1 },
+    ];
+    const fk = forwardKinematics(bones, {}, { x: 5, y: 5 });
+    expect(fk["a"]!.base).toEqual({ x: 15, y: 5 });
+    expect(fk["b"]!.base).toEqual({ x: 5, y: 11 });
+  });
 });
 
 describe("FABRIK", () => {
