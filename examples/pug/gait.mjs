@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeNanoBananaProvider } from "@pixart/ai/node";
-import { pixelize } from "@pixart/ai";
+import { pixelize, addOutline } from "@pixart/ai";
 import { makeLayerStack, makePixelBuffer, makePalette, closePinholes } from "@pixart/core";
 import { decodePNGNode, encodePNGNode } from "@pixart/io/node";
 import { bakeClip, bakePose, makeClip, poseAt } from "@pixart/rig";
@@ -14,14 +14,19 @@ const OUT = new URL("./out/", import.meta.url).pathname;
 mkdirSync(OUT, { recursive: true });
 
 const PROMPT =
-  "16-bit pixel-art style game sprite of a cute fawn pug dog standing in side view facing right, " +
-  "all four paws visible, curled tail, big eyes, centered on a solid flat magenta background (#FF00FF), " +
-  "no shadow, no text, square composition";
+  "Chunky 16-bit pixel-art game sprite of a cute fawn pug dog, side view facing right, " +
+  "HUGE expressive dark brown eyes, simplified shapes, thick dark outlines around the whole body, " +
+  "high contrast, all four paws clearly separated and visible, curled tail, " +
+  "centered on a solid flat magenta background (#FF00FF), no shadow, no text, square composition";
 
-// 1. Source: cached or generated.
+// Output size. 96 keeps eyes and paws readable; geometry below scales.
+const SIZE = 96;
+const K = SIZE / 48;
+
+// 1. Source: cached or generated (FORCE_REGEN=1 for a new roll).
 let img;
 const sourcePath = join(OUT, "source.png");
-if (existsSync(sourcePath)) {
+if (existsSync(sourcePath) && process.env["FORCE_REGEN"] !== "1") {
   console.log("using cached source.png");
   img = decodePNGNode(new Uint8Array(readFileSync(sourcePath)));
 } else {
@@ -52,9 +57,10 @@ const keyed = new Uint8ClampedArray(img.rgba);
   }
 }
 
-// 3. Pixelize. Clean mode snaps alpha to binary, compacts the palette, and
-// guarantees index 0 is the only transparent value (bake's clear index).
-const px = pixelize(keyed, img.width, img.height, { outW: 48, outH: 48, mode: "clean", maxColors: 16 });
+// 3. Pixelize (clean: binary alpha, compact palette, index 0 = clear),
+// then outline the silhouette so limbs read at sprite scale.
+let px = pixelize(keyed, img.width, img.height, { outW: SIZE, outH: SIZE, mode: "clean", maxColors: 20 });
+px = addOutline(px);
 console.log(`pixelized: ${px.width}x${px.height}, palette: ${px.palette.length}`);
 const palette = makePalette(px.palette);
 const W = px.width;
@@ -67,9 +73,9 @@ const H = px.height;
   for (const c of [...SKY, [255, 255, 255, 255], [220, 235, 245, 255], [255, 220, 90, 255], [125, 190, 95, 255], [93, 164, 73, 255], [74, 138, 60, 255]]) palette.add(c);
 }
 const bgRGBA = (x, y) => {
-  if (y >= 36) return [93, 164, 73, 255]; // ground base (lip + speckles below)
-  if (y < 12) return [111, 168, 220, 255];
-  if (y < 25) return [141, 190, 230, 255];
+  if (y >= S(36)) return [93, 164, 73, 255]; // ground base (lip + speckles below)
+  if (y < S(12)) return [111, 168, 220, 255];
+  if (y < S(25)) return [141, 190, 230, 255];
   return [173, 213, 240, 255];
 };
 const paintBG = () => {
@@ -80,10 +86,10 @@ const paintBG = () => {
     }
   }
   // sun top-left
-  for (let y = 2; y <= 5; y++) for (let x = 2; x <= 5; x++) buf.set(x, y, palette.nearestIndex([255, 220, 90, 255]));
-  buf.set(3, 3, palette.nearestIndex([255, 240, 170, 255]));
-  buf.set(4, 3, palette.nearestIndex([255, 240, 170, 255]));
-  buf.set(3, 4, palette.nearestIndex([255, 240, 170, 255]));
+  for (let y = S(2); y <= S(5); y++) for (let x = S(2); x <= S(5); x++) buf.set(x, y, palette.nearestIndex([255, 220, 90, 255]));
+  buf.set(S(3), S(3), palette.nearestIndex([255, 240, 170, 255]));
+  buf.set(S(4), S(3), palette.nearestIndex([255, 240, 170, 255]));
+  buf.set(S(3), S(4), palette.nearestIndex([255, 240, 170, 255]));
   // clouds: two flat blobs with shaded underbellies
   const cloud = (x0, y0, w) => {
     for (let x = x0; x < x0 + w; x++) {
@@ -94,13 +100,13 @@ const paintBG = () => {
     buf.set(x0 + w - 1, y0, palette.nearestIndex([220, 235, 245, 255]));
     for (let x = x0 + 1; x < x0 + w - 1; x++) buf.set(x, y0 + 2, palette.nearestIndex([220, 235, 245, 255]));
   };
-  cloud(8, 8, 8);
-  cloud(32, 13, 10);
+  cloud(S(8), S(8), S(8));
+  cloud(S(32), S(13), S(10));
   // grass lip + seeded speckles
-  for (let x = 0; x < W; x++) buf.set(x, 36, palette.nearestIndex([125, 190, 95, 255]));
+  for (let x = 0; x < W; x++) buf.set(x, S(36), palette.nearestIndex([125, 190, 95, 255]));
   let s = 1234567;
   const rnd = () => (s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff;
-  for (let y = 37; y < H; y++) {
+  for (let y = S(37); y < H; y++) {
     for (let x = 0; x < W; x++) {
       if (rnd() < 0.09) buf.set(x, y, palette.nearestIndex([74, 138, 60, 255]));
     }
@@ -112,13 +118,15 @@ const paintBG = () => {
 // Each block is shade-split: darker half = far-side leg (behind body).
 const mass = (x0, x1) => {
   let n = 0;
-  for (let y = 8; y < 28; y++) for (let x = x0; x < x1; x++) if (px.indices[y * W + x] !== 0) n++;
+  for (let y = Math.floor(H * 0.17); y < Math.floor(H * 0.58); y++) for (let x = x0; x < x1; x++) if (px.indices[y * W + x] !== 0) n++;
   return n;
 };
-const facesRight = mass(24, 48) >= mass(0, 24);
+const facesRight = mass(Math.floor(W / 2), W) >= mass(0, Math.floor(W / 2));
 console.log(`faces ${facesRight ? "right" : "left"}`);
 const mx = (x) => (facesRight ? x : W - 1 - x);
-const block = (x, y, w, h) => ({ x: Math.min(mx(x), mx(x + w - 1)), y, w, h });
+const S = (v) => Math.round(v * K);
+// Cut lines authored in 48-space, scaled to SIZE.
+const block = (x, y, w, h) => ({ x: Math.min(mx(S(x)), mx(S(x + w - 1))), y: S(y), w: S(w), h: S(h) });
 // Leg blocks start at y28, just below the belly/tail overlap: everything
 // above stays body, so the tail can never be sliced into a leg layer and
 // detach. Pivots sit 1px into the block; the seam hides in solid belly fur
@@ -130,9 +138,9 @@ const REAR = block(10, 27, 10, 20);
 const FRONT = block(28, 27, 10, 20);
 const REAR_HOLE = block(10, 29, 10, 17);
 const FRONT_HOLE = block(28, 29, 10, 17);
-const HIP = { x: mx(15), y: 29 };
-const SHOULDER = { x: mx(32), y: 29 };
-const CHEST = { x: 24, y: 26 };
+const HIP = { x: mx(S(15)), y: S(29) };
+const SHOULDER = { x: mx(S(32)), y: S(29) };
+const CHEST = { x: S(24), y: S(26) };
 
 function luminanceAt(idx, x, y) {
   const [r, g, b] = palette.get(idx[y * W + x]);
@@ -220,14 +228,14 @@ const walkOrigins = [];
 for (let i = 0; i < N; i++) {
   const t = (2 * Math.PI * i) / N;
   walkPoses.push({ torso: 0.03 * Math.sin(t + Math.PI / 2), legF: 0.16 * Math.sin(t), legR: 0.16 * Math.sin(t + Math.PI) });
-  walkOrigins.push({ x: 0, y: -Math.round((Math.sin(2 * t) + 1) / 2) });
+  walkOrigins.push({ x: 0, y: -Math.round(K * ((Math.sin(2 * t) + 1) / 2)) });
 }
 const walkClip = makeClip(8, walkPoses);
 
 // Gallop: big synchronized sweep, rear phase-lagged, pitch + flight bob.
 const gallopPoses = [];
 const gallopOrigins = [];
-const flight = [0, -1, -2, -3, -2, -1, 0, 0];
+const flight = [0, -1, -2, -3, -2, -1, 0, 0].map((v) => v * K);
 for (let i = 0; i < N; i++) {
   const t = (2 * Math.PI * i) / N;
   gallopPoses.push({ torso: 0.1 * Math.sin(t - 0.7), legF: 0.3 * Math.sin(t), legR: 0.3 * Math.sin(t - 1.4) });

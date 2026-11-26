@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { encodePNGNode } from "@pixart/io/node";
 import { mulberry32 } from "@pixart/core";
-import { cleanupIsolated, downscaleArea, extractPalette, pixelize } from "../src/index.js";
+import { cleanupIsolated, downscaleArea, extractPalette, pixelize, addOutline } from "../src/index.js";
 import { makeNanoBananaProvider, resolveModelId } from "../src/node.js";
 
 describe("downscaleArea", () => {
@@ -80,6 +80,20 @@ describe("pixelize", () => {
       const out = pixelize(src, 2, 2, { outW: 2, outH: 2, mode, cleanup: false });
       expect(out.palette[0]).toEqual([0, 0, 0, 0]);
     }
+  });
+});
+
+describe("addOutline", () => {
+  it("outlines silhouette edges, spares the interior", () => {
+    // 3x3 solid block: 8 edge pixels outlined, center kept.
+    const src = new Uint8ClampedArray(3 * 3 * 4).fill(255);
+    const px = pixelize(src, 3, 3, { outW: 3, outH: 3, mode: "clean", cleanup: false });
+    const before = px.palette.length;
+    const out = addOutline(px);
+    expect(out.palette.length).toBe(before + 1);
+    expect(out.indices[4]).toBe(px.indices[4]); // center untouched
+    expect(out.indices[0]).toBe(before); // corner outlined
+    expect(out.indices[1]).toBe(before); // edge outlined
   });
 });
 

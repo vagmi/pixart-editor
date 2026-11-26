@@ -125,6 +125,35 @@ export function cleanupIsolated(indices: Uint8Array, w: number, h: number): Uint
 }
 
 /**
+ * Selective outline: silhouette-edge pixels take a dark outline color.
+ * Separates limbs from body and sprite from background — the step that makes
+ * a downscaled render read as pixel art. Returns a new Pixelized with the
+ * outline color appended (deduped) to the palette.
+ */
+export function addOutline(px: Pixelized, color: RGBA = [32, 22, 16, 255]): Pixelized {
+  const palette = [...px.palette];
+  let oi = palette.findIndex(
+    (c) => c[0] === color[0] && c[1] === color[1] && c[2] === color[2] && (c[3] ?? 255) === (color[3] ?? 255),
+  );
+  if (oi === -1) {
+    oi = palette.length;
+    palette.push([...color] as RGBA);
+  }
+  const indices = new Uint8Array(px.indices);
+  const at = (x: number, y: number): number => indices[y * px.width + x]!;
+  const edge: number[] = [];
+  for (let y = 0; y < px.height; y++) {
+    for (let x = 0; x < px.width; x++) {
+      if (at(x, y) === 0) continue;
+      if (x === 0 || y === 0 || x === px.width - 1 || y === px.height - 1 || at(x - 1, y) === 0 || at(x + 1, y) === 0 || at(x, y - 1) === 0 || at(x, y + 1) === 0) {
+        edge.push(y * px.width + x);
+      }
+    }
+  }
+  for (const i of edge) indices[i] = oi;
+  return { width: px.width, height: px.height, indices, palette };
+}
+/**
  * Full pipeline: downscale -> palette (project or auto) -> quantize ->
  * optional cleanup. `faithful` keeps source colors (auto palette);
  * `clean` snaps to the project palette and removes outliers.
