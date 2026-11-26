@@ -44,7 +44,7 @@ my-game-assets/
 ## Concrete steps
 
 ### Phase 0 — Scaffolding (0.5–1 wk)
-1. Init monorepo: `pnpm workspaces` (or npm workspaces), ESM (`"type": "module"`), no-bundler imports, Node 22+, Vitest, ESLint+Prettier, Changesets.
+1. Init monorepo: npm workspaces, ESM (`"type": "module"`), TypeScript source + Vite library builds per package, Vitest, Node 22+ (see ADR 0002).
 2. Define `pixart.config.json` schema + `bin/pixart.js` skeleton (`init`, `studio` stubs). `npx pixart init ./my-assets` scaffolds the tree above.
 3. Set up `apps/studio` Vite + React + TS scaffold (React recommended over Solid for v0.1: larger hiring pool, agent familiarity; keep rendering in framework-free canvas module so a later Solid/Svelte port is cheap).
 4. Spike: prove Node PNG round-trip without native deps (`node:zlib` PNG encode/decode minimal, or `pngjs`-style vendored pure-JS) so headless agents work in sandboxes with no canvas.
