@@ -56,3 +56,23 @@
     min-height: 100vh;
   }
 }
+
+/* Effect previews (approximate the Phaser 4 filters/tweens in phaser.js). */
+@keyframes fx-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7%); } }
+@keyframes fx-spin { to { transform: rotate(360deg); } }
+@keyframes fx-coin { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(-1); } }
+@keyframes fx-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+@keyframes fx-glow-pulse {
+  0%, 100% { filter: drop-shadow(0 0 1px var(--fx-color)) drop-shadow(0 0 2px var(--fx-color)); }
+  50% { filter: drop-shadow(0 0 4px var(--fx-color)) drop-shadow(0 0 9px var(--fx-color)); }
+}
+@keyframes fx-rainbow { to { filter: hue-rotate(360deg); } }
+.fx-float { animation: fx-float 1.8s ease-in-out infinite; }
+.fx-spin { animation: fx-spin 1.2s linear infinite; }
+.fx-coin { animation: fx-coin 0.9s ease-in-out infinite; }
+.fx-pulse { animation: fx-pulse 1s ease-in-out infinite; }
+.fx-glow-pulse { animation: fx-glow-pulse 1.2s ease-in-out infinite; }
+.fx-rainbow { animation: fx-rainbow 1.5s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .fx-float, .fx-spin, .fx-coin, .fx-pulse, .fx-glow-pulse, .fx-rainbow { animation: none; }
+}

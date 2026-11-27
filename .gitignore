@@ -15,3 +15,5 @@ renders/
 # playwright-cli scratch dumps (a11y snapshots)
 /g*.yaml
 /h*.yaml
+apps/studio/assets
+apps/studio/test/*.png

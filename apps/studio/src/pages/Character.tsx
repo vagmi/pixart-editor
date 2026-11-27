@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, Download, LoaderCircle, Pencil, PawPrint, RefreshCw, TriangleAlert, User } from "lucide-react";
-import { describeSpec } from "@pixart/ai";
+import { ArrowLeft, Check, Copy, Download, LoaderCircle, Pencil, RefreshCw, TriangleAlert } from "lucide-react";
+import { describeSpec, isRigged, type EffectId } from "@pixart/ai";
 import { Button } from "@/components/ui/button";
 import { Chip, PixelImg } from "@/components/Chip";
+import { EffectPreview, EffectsPicker } from "@/components/Effects";
+import { KindIcon } from "@/components/KindIcon";
+import { SequencePanel } from "@/components/SequencePanel";
 import { cn } from "@/lib/utils";
-import { addCandidateApi, exportApi, fileUrl, getCharacter, pickApi, type CharacterMeta, type PixartDoc } from "../api/client.js";
+import { addCandidateApi, effectsApi, exportApi, fileText, fileUrl, getCharacter, pickApi, type CharacterMeta, type PixartDoc } from "../api/client.js";
 import { href, navigate, useWorkspace } from "../router.js";
 
 /** Generation runs per dir survive re-mounts (StrictMode, navigation). */
@@ -22,6 +25,10 @@ export function CharacterPage({ slug, q }: { slug: string; q: URLSearchParams })
   const [version, setVersion] = useState(Date.now());
   const [anim, setAnim] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
+  /** Local (unsaved) effect edits; null = show what's on disk. */
+  const [fxDraft, setFxDraft] = useState<{ effects: EffectId[]; color: string } | null>(null);
+  const [code, setCode] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const mounted = useRef(true);
 
   const reload = useCallback(async () => {
@@ -30,6 +37,7 @@ export function CharacterPage({ slug, q }: { slug: string; q: URLSearchParams })
       if (!mounted.current) return;
       setData({ meta: r.meta, doc: r.doc, outFiles: r.outFiles });
       setVersion(Date.now());
+      setCode(r.outFiles.includes("phaser.js") ? await fileText(dir, "out/phaser.js").catch(() => null) : null);
     } catch (e) {
       setErrors((x) => [...x, e instanceof Error ? e.message : String(e)]);
     }
@@ -79,6 +87,20 @@ export function CharacterPage({ slug, q }: { slug: string; q: URLSearchParams })
     }
   };
 
+  const onApplyEffects = async (): Promise<void> => {
+    if (!fxDraft) return;
+    setBusy("updating effects…");
+    try {
+      await effectsApi(dir, fxDraft.effects, fxDraft.color);
+      setFxDraft(null);
+      await reload();
+    } catch (e) {
+      setErrors([e instanceof Error ? e.message : String(e)]);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const onExport = async (): Promise<void> => {
     setBusy("exporting…");
     try {
@@ -94,16 +116,19 @@ export function CharacterPage({ slug, q }: { slug: string; q: URLSearchParams })
   const meta = data?.meta;
   const doc = data?.doc;
   const built = !!doc && meta?.picked !== null;
-  const anims = doc ? Object.keys(doc.anims) : [];
+  // Rig clips (walk, gallop) and flipbooks (explode, defeat) both preview as GIFs.
+  const anims = doc ? [...Object.keys(doc.anims), ...Object.keys(doc.flipbooks ?? {})] : [];
   const current = anim && anims.includes(anim) ? anim : anims.includes("walk") ? "walk" : anims[0];
   const showCandidates = !built || choosing;
-  const KindIcon = meta?.spec.kind === "quadruped" ? PawPrint : User;
+  const rigged = meta ? isRigged(meta.spec.kind) : true;
+  const savedFx = { effects: (meta?.spec.effects ?? []) as EffectId[], color: meta?.spec.effectColor ?? "#ffd479" };
+  const fx = fxDraft ?? savedFx;
 
   return (
     <div className="max-w-[1100px] mx-auto px-6 py-6 space-y-6">
       <header className="flex items-center gap-3 flex-wrap">
         <Button variant="ghost" size="icon" aria-label="back to characters" onClick={() => navigate(href({ page: "gallery" }))}><ArrowLeft /></Button>
-        <KindIcon className="size-5 text-ring" />
+        <KindIcon kind={meta?.spec.kind} className="size-5 text-ring" />
         <h1 className="text-lg font-semibold flex-1 truncate">{meta?.name ?? slug}</h1>
         {built && (
           <>
@@ -126,15 +151,32 @@ export function CharacterPage({ slug, q }: { slug: string; q: URLSearchParams })
 
       {built && doc && !choosing && (
         <div className="grid gap-6 md:grid-cols-[1fr_300px]">
-          <div className="rounded-xl border border-border bg-[conic-gradient(#1f1e26_25%,#26252e_0_50%,#1f1e26_0_75%,#26252e_0)] bg-[length:24px_24px] aspect-square max-h-[560px] flex items-center justify-center">
-            {current ? (
-              <PixelImg src={fileUrl(dir, `out/${current}.gif`, version)} alt={`${current} animation`} className="w-[85%] h-[85%]" />
-            ) : (
-              <PixelImg src={fileUrl(dir, "out/preview.png", version)} alt="preview" className="w-[85%] h-[85%]" />
-            )}
+          <div className="space-y-2">
+            <div className="rounded-xl border border-border bg-[conic-gradient(#1f1e26_25%,#26252e_0_50%,#1f1e26_0_75%,#26252e_0)] bg-[length:24px_24px] aspect-square max-h-[560px] flex items-center justify-center overflow-hidden">
+              <EffectPreview effects={fx.effects} color={fx.color}>
+                {current ? (
+                  <PixelImg src={fileUrl(dir, `out/${current}.gif`, version)} alt={`${current} animation`} className="w-[85%] h-[85%]" />
+                ) : (
+                  <PixelImg src={fileUrl(dir, "out/sprite.png", version)} alt="sprite" className="w-[60%] h-[60%]" />
+                )}
+              </EffectPreview>
+            </div>
+            {fx.effects.length > 0 && <p className="text-xs text-muted-foreground">Effects preview approximates the Phaser 4 filters/tweens in phaser.js{fx.effects.includes("hit-flash") ? " · click to test hit flash" : ""}.</p>}
           </div>
           <aside className="space-y-5">
-            <section className="space-y-2" aria-label="animations">
+            <section className="space-y-2" aria-label="effects">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold">Effects</h2>
+                {fxDraft && (
+                  <div className="flex gap-1.5">
+                    <Button size="sm" variant="ghost" onClick={() => setFxDraft(null)}>revert</Button>
+                    <Button size="sm" variant="default" onClick={() => void onApplyEffects()} disabled={!!busy}>Apply</Button>
+                  </div>
+                )}
+              </div>
+              <EffectsPicker effects={fx.effects} color={fx.color} onChange={(effects, color) => setFxDraft({ effects, color })} />
+            </section>
+            {anims.length > 0 && <section className="space-y-2" aria-label="animations">
               <h2 className="text-sm font-semibold">Animations</h2>
               <div className="flex flex-wrap gap-2" role="radiogroup">
                 {anims.map((a) => <Chip key={a} active={a === current} onClick={() => setAnim(a)}>{a}</Chip>)}
@@ -147,16 +189,16 @@ export function CharacterPage({ slug, q }: { slug: string; q: URLSearchParams })
                   </button>
                 ))}
               </div>
-            </section>
+            </section>}
             <section className="space-y-1 text-sm" aria-label="details">
               <h2 className="text-sm font-semibold">Details</h2>
               <p className="text-muted-foreground">{doc.width}×{doc.height}px · {doc.layers.length} layers · {doc.palette.length} colors</p>
-              <p className="text-muted-foreground">{doc.rig ? `rig: ${doc.rig.bones.map((b) => b.id).join(", ")}` : "no rig (idle only)"}</p>
+              <p className="text-muted-foreground">{doc.rig ? `rig: ${doc.rig.bones.map((b) => b.id).join(", ")}` : rigged ? "no rig (idle only)" : "single sprite — motion via effects"}</p>
             </section>
             <section className="space-y-1" aria-label="downloads">
               <h2 className="text-sm font-semibold">Downloads</h2>
               <ul className="list-none p-0 space-y-0.5">
-                {data!.outFiles.filter((f) => !f.endsWith(".json")).map((f) => (
+                {data!.outFiles.filter((f) => !f.endsWith(".json") || f === "phaser.json").filter((f) => f !== "preview.png").map((f) => (
                   <li key={f}>
                     <a className="inline-flex items-center gap-1.5 text-ring hover:underline text-sm" href={fileUrl(dir, `out/${f}`, version)} download={`${slug}-${f}`}>
                       <Download className="size-3.5" /> {f}
@@ -167,6 +209,25 @@ export function CharacterPage({ slug, q }: { slug: string; q: URLSearchParams })
               <p className="text-xs text-muted-foreground">On disk: <code className="break-all">{dir}/out</code></p>
             </section>
           </aside>
+          {!rigged && meta && (
+            <SequencePanel
+              dir={dir} kind={meta.spec.kind} meta={meta} doc={doc} version={version}
+              busy={!!busy} setBusy={setBusy}
+              onDone={async () => { await reload(); setAnim(null); }}
+              onError={(m) => setErrors([m])}
+            />
+          )}
+          {code && (
+            <section className="md:col-span-2 space-y-2" aria-label="phaser code">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold">Phaser 4 code <span className="font-normal text-muted-foreground">— out/phaser.js (preload + add, ready to paste)</span></h2>
+                <Button size="sm" onClick={() => { void navigator.clipboard?.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 1200); }}>
+                  {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy"}
+                </Button>
+              </div>
+              <pre className="rounded-lg border border-border bg-card p-3 text-xs overflow-x-auto max-h-[320px]"><code>{code}</code></pre>
+            </section>
+          )}
         </div>
       )}
 
@@ -209,7 +270,11 @@ export function CharacterPage({ slug, q }: { slug: string; q: URLSearchParams })
           {pending === 0 && (meta?.candidates.length ?? 0) === 0 && data && (
             <p className="text-muted-foreground">No candidates yet. <Button size="sm" onClick={() => generate(4)}>Generate 4</Button></p>
           )}
-          <p className="text-xs text-muted-foreground">Picking cleans the background, pixelizes to {meta?.spec.size}px, splits the legs, rigs and animates — automatically.</p>
+          <p className="text-xs text-muted-foreground">
+            {rigged
+              ? `Picking cleans the background, pixelizes to ${meta?.spec.size ?? ""}px, splits the legs, rigs and animates — automatically.`
+              : `Picking cleans the background, crops tight, pixelizes to ${meta?.spec.size ?? ""}px on the longest side and writes Phaser code with your effects.`}
+          </p>
         </section>
       )}
     </div>

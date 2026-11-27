@@ -24,3 +24,5 @@ export function createCharacter(ws: string, spec: unknown, name?: string, model?
 export function addCandidate(dir: string): Promise<{ file: string }>;
 export function pick(dir: string, index: number): { layers: string[]; anims: string[]; warnings: string[]; exported: string[] };
 export function exportOut(dir: string): { exported: string[] };
+export function updateEffects(dir: string, effects: string[], color?: string): { effects: string[]; color: string; exported: string[] };
+export function sequence(dir: string, opts: { template?: string; frames?: string[]; name?: string; fps?: number }): Promise<{ name: string; frames: string[]; width: number; height: number; exported: string[] }>;

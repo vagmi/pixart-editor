@@ -124,6 +124,41 @@ describe("addOutline", () => {
 });
 
 describe("keyOutBackground", () => {
+  /** 80x80 crimson-magenta backdrop; a dark-outlined ring whose INSIDE is a
+   * red close to the backdrop (distance ~45, the squid failure), plus an
+   * enclosed pocket of pure backdrop inside a second ring (tentacle gap). */
+  function squidish(): Uint8ClampedArray {
+    const W = 80;
+    const bg = [203, 8, 102], red = [200, 30, 60], dark = [40, 10, 20];
+    const px = new Uint8ClampedArray(W * W * 4);
+    for (let y = 0; y < W; y++) {
+      for (let x = 0; x < W; x++) {
+        const d1 = Math.hypot(x - 25, y - 40), d2 = Math.hypot(x - 58, y - 40);
+        let c = bg;
+        if (d1 <= 14) c = d1 >= 12 ? dark : red;          // body: outline + red fill
+        if (d2 <= 12) c = d2 >= 10 ? dark : d2 <= 6 ? bg : red; // ring with a bg pocket
+        px.set([...c, 255], (y * W + x) * 4);
+      }
+    }
+    return px;
+  }
+
+  it("keeps sprite colors that resemble the backdrop (edge-gated fill)", () => {
+    const out = keyOutBackground(squidish(), 80, 80);
+    const a = (x: number, y: number): number => out[(y * 80 + x) * 4 + 3]!;
+    expect(a(2, 2)).toBe(0);      // outside backdrop removed
+    expect(a(25, 40)).toBe(255);  // red body (close to backdrop) kept
+    expect(a(18, 40)).toBe(255);
+    expect(a(58, 40)).toBe(0);    // enclosed backdrop pocket removed
+    expect(a(58, 31)).toBe(255);  // ring around the pocket kept
+  });
+
+  it("the old global key would have eaten the body (regression guard)", () => {
+    const src = squidish();
+    const p = (40 * 80 + 25) * 4;
+    expect(Math.hypot(src[p]! - 203, src[p + 1]! - 8, src[p + 2]! - 102)).toBeLessThan(60);
+  });
+
   it("survives a dark frame drawn around the render", () => {
     // 50x50 magenta, 2px black frame, blue subject in the middle.
     const W = 50;

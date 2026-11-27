@@ -8,6 +8,8 @@ export interface GenerateRequest {
   width: number;
   height: number;
   seed?: number;
+  /** PNG bytes to edit (image-to-image). Sent before the text part. */
+  reference?: Uint8Array;
 }
 
 export interface GeneratedImage {
@@ -103,45 +105,139 @@ export function estimateBackdrop(src: Uint8ClampedArray, w: number, h: number): 
   return [best.r / best.n, best.g / best.n, best.b / best.n];
 }
 
-/** Zero out the model backdrop. The backdrop color comes from
- * estimateBackdrop(); any pixel within `tolerance` (Euclidean RGB) is keyed
- * transparent. Then frame lines are stripped: walking inward from each edge
- * (max 6% of the size), a row/column that is mostly non-backdrop is a drawn
- * border, never the subject (prompts ask for a centered subject with margin).
- * Returns a new buffer. */
-export function keyOutBackground(src: Uint8ClampedArray, w: number, h: number, tolerance = 60): Uint8ClampedArray {
-  const out = new Uint8ClampedArray(src);
-  const seed = estimateBackdrop(src, w, h);
-  const tol2 = tolerance * tolerance;
-  const isBg = new Uint8Array(w * h);
-  for (let i = 0, p = 0; i < out.length; i += 4, p++) {
-    const dr = out[i]! - seed[0];
-    const dg = out[i + 1]! - seed[1];
-    const db = out[i + 2]! - seed[2];
-    if (dr * dr + dg * dg + db * db < tol2) {
-      isBg[p] = 1;
-      out[i] = 0; out[i + 1] = 0; out[i + 2] = 0; out[i + 3] = 0;
+/** Max per-channel Sobel magnitude (|gx| + |gy|), clamped at the borders. */
+export function colorEdges(rgba: Uint8ClampedArray, w: number, h: number): Uint16Array {
+  const out = new Uint16Array(w * h);
+  const at = (x: number, y: number, c: number): number =>
+    rgba[((Math.min(h - 1, Math.max(0, y)) * w) + Math.min(w - 1, Math.max(0, x))) * 4 + c]!;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let best = 0;
+      for (let c = 0; c < 3; c++) {
+        const gx = at(x + 1, y - 1, c) + 2 * at(x + 1, y, c) + at(x + 1, y + 1, c) - at(x - 1, y - 1, c) - 2 * at(x - 1, y, c) - at(x - 1, y + 1, c);
+        const gy = at(x - 1, y + 1, c) + 2 * at(x, y + 1, c) + at(x + 1, y + 1, c) - at(x - 1, y - 1, c) - 2 * at(x, y - 1, c) - at(x + 1, y - 1, c);
+        const m = Math.abs(gx) + Math.abs(gy);
+        if (m > best) best = m;
+      }
+      out[y * w + x] = best;
     }
   }
-  const clear = (x: number, y: number): void => {
-    const k = (y * w + x) * 4;
-    out[k] = 0; out[k + 1] = 0; out[k + 2] = 0; out[k + 3] = 0;
-  };
+  return out;
+}
+
+export interface KeyOutOptions {
+  /** Backdrop-colored if within this RGB distance (flood-fill eligibility). */
+  tolerance?: number;
+  /** Enclosed pockets must be this close to the backdrop to be removed. */
+  pocketTolerance?: number;
+  /** Sobel magnitude that counts as an edge (blocks the fill). */
+  edge?: number;
+}
+
+/**
+ * Remove the model backdrop WITHOUT deleting look-alike colors inside the
+ * sprite (a red squid on a crimson-magenta backdrop lost its body to the old
+ * global color key). Canny-style, deterministic, no model:
+ *  1. strip drawn frame lines at the image edges;
+ *  2. flood-fill from the border through backdrop-colored pixels, but never
+ *     across a strong color edge (Sobel) — the sprite outline is a wall;
+ *  3. clear enclosed pockets (gaps between tentacles/legs) only when they
+ *     are flat AND a tight match to the backdrop;
+ *  4. eat a 2px anti-aliased fringe next to removed pixels.
+ * Returns a new buffer (removed pixels → [0,0,0,0]).
+ */
+export function keyOutBackground(src: Uint8ClampedArray, w: number, h: number, opts: KeyOutOptions | number = {}): Uint8ClampedArray {
+  const o: KeyOutOptions = typeof opts === "number" ? { tolerance: opts } : opts;
+  const tol = o.tolerance ?? 60;
+  const pocketTol = o.pocketTolerance ?? 28;
+  const EDGE = o.edge ?? 150;
+  const n = w * h;
+  const seed = estimateBackdrop(src, w, h);
+  const d2 = new Float32Array(n);
+  for (let p = 0; p < n; p++) {
+    const dr = src[p * 4]! - seed[0], dg = src[p * 4 + 1]! - seed[1], db = src[p * 4 + 2]! - seed[2];
+    d2[p] = dr * dr + dg * dg + db * db;
+  }
+  const near = (p: number): boolean => d2[p]! < tol * tol;
+  const cleared = new Uint8Array(n);
+
+  // 1. Frame lines: an edge row/column that is mostly NOT backdrop.
   const maxStrip = Math.max(1, Math.round(Math.min(w, h) * 0.06));
-  const rowFrame = (y: number): boolean => {
-    let n = 0;
-    for (let x = 0; x < w; x++) n += isBg[y * w + x]!;
-    return n < w * 0.5;
+  const rowFrame = (y: number): boolean => { let k = 0; for (let x = 0; x < w; x++) k += near(y * w + x) ? 1 : 0; return k < w * 0.5; };
+  const colFrame = (x: number): boolean => { let k = 0; for (let y = 0; y < h; y++) k += near(y * w + x) ? 1 : 0; return k < h * 0.5; };
+  for (let y = 0; y < maxStrip && rowFrame(y); y++) for (let x = 0; x < w; x++) cleared[y * w + x] = 1;
+  for (let y = h - 1; y >= h - maxStrip && rowFrame(y); y--) for (let x = 0; x < w; x++) cleared[y * w + x] = 1;
+  for (let x = 0; x < maxStrip && colFrame(x); x++) for (let y = 0; y < h; y++) cleared[y * w + x] = 1;
+  for (let x = w - 1; x >= w - maxStrip && colFrame(x); x--) for (let y = 0; y < h; y++) cleared[y * w + x] = 1;
+
+  // Edges computed as if the frame were backdrop (so it doesn't wall us in).
+  const work = new Uint8ClampedArray(src);
+  for (let p = 0; p < n; p++) if (cleared[p]) work.set([seed[0], seed[1], seed[2], 255], p * 4);
+  const edges = colorEdges(work, w, h);
+
+  // 2. Border flood fill through backdrop-colored, non-edge pixels.
+  const queue = new Int32Array(n);
+  let qh = 0, qt = 0;
+  const visit = (p: number): void => {
+    // Near-exact backdrop passes even on an edge (tiny gaps); anything
+    // merely similar must also be flat, so the fill can't cross an outline.
+    if (cleared[p] === 2 || !near(p) || (edges[p]! >= EDGE && d2[p]! >= pocketTol * pocketTol)) return;
+    cleared[p] = 2;
+    queue[qt++] = p;
   };
-  const colFrame = (x: number): boolean => {
-    let n = 0;
-    for (let y = 0; y < h; y++) n += isBg[y * w + x]!;
-    return n < h * 0.5;
-  };
-  for (let y = 0; y < maxStrip && rowFrame(y); y++) for (let x = 0; x < w; x++) clear(x, y);
-  for (let y = h - 1; y >= h - maxStrip && rowFrame(y); y--) for (let x = 0; x < w; x++) clear(x, y);
-  for (let x = 0; x < maxStrip && colFrame(x); x++) for (let y = 0; y < h; y++) clear(x, y);
-  for (let x = w - 1; x >= w - maxStrip && colFrame(x); x--) for (let y = 0; y < h; y++) clear(x, y);
+  for (let p = 0; p < n; p++) {
+    const x = p % w, y = (p / w) | 0;
+    const onBorder = x === 0 || y === 0 || x === w - 1 || y === h - 1;
+    if (cleared[p] === 1) {
+      // Frame pixels seed their inward neighbors.
+      if (x > 0) visit(p - 1); if (x < w - 1) visit(p + 1); if (y > 0) visit(p - w); if (y < h - 1) visit(p + w);
+    } else if (onBorder) visit(p);
+  }
+  while (qh < qt) {
+    const p = queue[qh++]!;
+    const x = p % w;
+    if (x > 0) visit(p - 1);
+    if (x < w - 1) visit(p + 1);
+    if (p >= w) visit(p - w);
+    if (p < n - w) visit(p + w);
+  }
+
+  // 3. Enclosed pockets: flat, tight-match components not reached above.
+  const minPocket = Math.max(12, Math.round(n * 0.0002));
+  const seen = new Uint8Array(n);
+  const tight = (p: number): boolean => d2[p]! < pocketTol * pocketTol && edges[p]! < EDGE;
+  for (let s0 = 0; s0 < n; s0++) {
+    if (seen[s0] || cleared[s0] || !tight(s0)) continue;
+    qh = 0; qt = 0;
+    queue[qt++] = s0;
+    seen[s0] = 1;
+    while (qh < qt) {
+      const p = queue[qh++]!;
+      const x = p % w;
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p >= w ? p - w : -1, p < n - w ? p + w : -1]) {
+        if (q < 0 || seen[q] || cleared[q] || !tight(q)) continue;
+        seen[q] = 1;
+        queue[qt++] = q;
+      }
+    }
+    if (qt >= minPocket) for (let i = 0; i < qt; i++) cleared[queue[i]!] = 3;
+  }
+
+  // 4. Fringe: anti-aliased boundary pixels (blocked by the edge test) that
+  // still lean toward the backdrop, next to removed pixels. Two passes.
+  const fringe = (tol * 1.5) ** 2;
+  for (let pass = 0; pass < 2; pass++) {
+    const add: number[] = [];
+    for (let p = 0; p < n; p++) {
+      if (cleared[p] || d2[p]! >= fringe) continue;
+      const x = p % w;
+      if ((x > 0 && cleared[p - 1]) || (x < w - 1 && cleared[p + 1]) || (p >= w && cleared[p - w]) || (p < n - w && cleared[p + w])) add.push(p);
+    }
+    for (const p of add) cleared[p] = 4;
+  }
+
+  const out = new Uint8ClampedArray(src);
+  for (let p = 0; p < n; p++) if (cleared[p]) { out[p * 4] = 0; out[p * 4 + 1] = 0; out[p * 4 + 2] = 0; out[p * 4 + 3] = 0; }
   return out;
 }
 

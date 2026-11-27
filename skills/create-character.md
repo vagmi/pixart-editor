@@ -1,14 +1,27 @@
 # create-character
 
-Make a finished, rigged, animated pixel-art character (humanoid or
-quadruped) from a few structured choices. **Do not write image prompts** —
+Make a finished pixel-art game asset from a few structured choices:
+rigged + animated **characters** (humanoid, quadruped) or simple **assets**
+(monster, item, obstacle) that get their motion/sparkle from Phaser 4
+filters + tweens. **Do not write image prompts** —
 the spec compiler owns every pipeline trick (flat key-out backdrop, side
 view, separated legs, outline). Same tree the studio produces, so a human
 can open and tweak it afterwards.
 
 ## When to use
 
-Any new character or creature. (Props/tiles/VFX: `generate-sprite`.)
+Characters, enemies, pickups/power-ups, weapons, projectiles, obstacles.
+(Tiles/backgrounds/one-off VFX frames: `generate-sprite`.)
+
+| kind | presets | output |
+|---|---|---|
+| humanoid | knight wizard rogue archer villager robot skeleton ninja princess orc | rig + idle/walk |
+| quadruped | dog pug cat fox wolf horse bear lion deer boar | rig + idle/walk/gallop |
+| monster | slime bat eyeball ghost skull drone beetle crab mushroom alien | tight sprite, faces left |
+| item | powerup orb coin gem heart key potion rifle pistol launcher sword bullet fireball ammo | tight sprite |
+| obstacle | crate barrel spikes rock sandbags block turret fence cactus log | tight sprite |
+
+For assets, `--size` is the LONGEST side (a 48px rifle is ~48x18).
 
 ## Steps
 
@@ -17,8 +30,11 @@ Any new character or creature. (Props/tiles/VFX: `generate-sprite`.)
      robot, skeleton, ninja, princess, orc (or any text)
    - `--kind quadruped` subjects: dog, pug, cat, fox, wolf, horse, bear,
      lion, deer, boar (or any text, e.g. "axolotl")
-   - `--details "red cape, glowing eyes"` (short), `--size 32|48|64|96|128`,
+   - `--details "red cape, glowing eyes"` (short), `--size 16..128`,
      `--style chunky16|nes8|gba|hd`, `--proportions default|chibi|heroic`
+   - `--effects glow,float` + `--color "#7df9ff"` (presets bring sensible
+     defaults, e.g. powerup = glow-pulse + float, coin = coin-flip):
+     filters `glow glow-pulse hit-flash rainbow`, motion `float spin coin-flip pulse`
 
 2. Generate candidates (appearance is auto-enriched by `gemini-3.5-flash-lite`;
    `--no-enhance` to skip):
@@ -45,6 +61,35 @@ node bin/pixart.js pick assets/pug-red-collar 2 --json
 5. After editing `layers/*.png` or `sprite.pixart.json`, re-bake exports:
    `node bin/pixart.js export assets/pug-red-collar`.
 
+6. Frame sequences (sprite sheet) for hits/destruction — each frame is an
+   image EDIT of the picked render, so it stays the same object, scale and
+   position; frame 0 is the sprite itself:
+
+```sh
+node bin/pixart.js sequence assets/barrel explode        # red-hot → fireball → debris
+node bin/pixart.js sequence assets/crate break           # cracked → flying → pile
+node bin/pixart.js sequence assets/slime defeat          # hurt → puff → remains
+node bin/pixart.js sequence assets/coin collect          # flash → sparkles
+node bin/pixart.js sequence assets/door --frames "half open|fully open" --fps 10
+# one shot: create … --pick 0 --sequence explode
+```
+
+   Output: `out/<name>-sheet.png` (one row, uniform frames), `<name>.gif`,
+   and Phaser code where the sprite rests on frame 0 and
+   `sprite.play<Name>()` plays once, holding the last frame. Look at the
+   frames; if one drifted, regenerate. One sequence per asset (v1).
+
+7. Change effects any time — no regeneration, rewrites phaser.js/json:
+   `node bin/pixart.js effects assets/orb glow-pulse,float --color "#7df9ff"` ("none" clears).
+
+## Using it in Phaser 4
+
+`out/phaser.js` exports `preload<Name>(scene, baseUrl)` and
+`add<Name>(scene, x, y)` (returns the sprite; `sprite.flash()` exists when
+hit-flash is on). `out/phaser.json` has the same data for engines/agents:
+image, size, suggested arcade body (opaque bounds), spritesheet animations,
+effects. Filters need the WebGL renderer. Verified against Phaser 4.2.1.
+
 ## Output tree
 
 ```
@@ -52,7 +97,8 @@ assets/<slug>/character.json      spec + compiled prompt + candidates + picked
 assets/<slug>/candidates/cN.png   raw renders
 assets/<slug>/sprite.pixart.json  layers, palette, rig, anims (Clip.offsets = bob)
 assets/<slug>/layers/*.png
-assets/<slug>/out/                preview.png, <anim>.gif, <anim>-sheet.png/.json
+assets/<slug>/out/                sprite.png, phaser.js, phaser.json,
+                                  <anim>.gif + <anim>-sheet.png/.json (characters)
 ```
 
 ## Library (same thing, in code)

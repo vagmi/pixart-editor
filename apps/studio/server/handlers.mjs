@@ -153,7 +153,7 @@ export async function generateImage({ prompt, model = "nano-banana" }, opts = {}
 // --- Workspace (gallery → create → candidates → pick) ----------------------
 // Same tree as `pixart create/pick/export` (shared @pixart/ai/workspace).
 import {
-  exportCharacter, generateCandidates, listCharacters, pickCandidate, readMeta, saveCandidates, startCharacter,
+  exportCharacter, generateCandidates, listCharacters, makeSequence, pickCandidate, readMeta, saveCandidates, setEffects, startCharacter,
 } from "@pixart/ai/workspace";
 import { enhanceSpec, makeNanoBananaProvider } from "@pixart/ai/node";
 
@@ -181,14 +181,14 @@ export function character(rawDir) {
   return { dir, meta, doc, outFiles };
 }
 
-const FILE_TYPES = { ".png": "image/png", ".gif": "image/gif", ".json": "application/json" };
+const FILE_TYPES = { ".png": "image/png", ".gif": "image/gif", ".json": "application/json", ".js": "text/javascript" };
 
 /** Read-only file access inside a character dir: layers/, candidates/, out/. */
 export function readCharacterFile(rawDir, rawFile) {
   const dir = resolveSpriteDir(rawDir);
   const ext = (rawFile ?? "").slice((rawFile ?? "").lastIndexOf("."));
   const type = FILE_TYPES[ext];
-  if (!type) fail(`unsupported file: ${rawFile}. Fix: request a .png, .gif or .json.`);
+  if (!type) fail(`unsupported file: ${rawFile}. Fix: request a .png, .gif, .json or .js.`);
   const p = confine(dir, rawFile);
   if (!["layers", "candidates", "out"].some((d) => p.startsWith(join(dir, d) + sep))) {
     fail(`not a character file: ${rawFile}. Fix: request layers/, candidates/ or out/ files.`);
@@ -229,4 +229,15 @@ export function pick(rawDir, index) {
 
 export function exportOut(rawDir) {
   return { exported: exportCharacter(resolveSpriteDir(rawDir)) };
+}
+
+export function updateEffects(rawDir, effects, color) {
+  return setEffects(resolveSpriteDir(rawDir), effects, color);
+}
+
+/** Frame sequence (explode, break, defeat, collect, or custom frames). */
+export async function sequence(rawDir, opts) {
+  const dir = resolveSpriteDir(rawDir);
+  const meta = readMeta(dir);
+  return makeSequence(dir, makeNanoBananaProvider({ model: meta?.model ?? "nano-banana" }), opts ?? {});
 }

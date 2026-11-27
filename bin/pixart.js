@@ -12,15 +12,22 @@ function out(obj, text) {
 
 function help() {
   out(
-    { ok: true, commands: ["create", "pick", "export", "init", "check", "studio", "version"] },
+    { ok: true, commands: ["create", "pick", "export", "effects", "sequence", "init", "check", "studio", "version"] },
     `pixart — local pixel-art toolkit
 
-  create <workspace> --kind humanoid|quadruped --subject <preset|text>
+  create <workspace> --kind humanoid|quadruped|monster|item|obstacle --subject <preset|text>
          [--details "red cape"] [--size 64] [--style chunky16|nes8|gba|hd]
          [--proportions default|chibi|heroic] [--name N] [-n 4] [--pick I]
          [--spec spec.json] [--prompt "override"] [--model nano-banana]
-         [--no-enhance]            generate candidates (no prompt writing needed;
+         [--effects glow,float] [--color "#ffd479"] [--sequence explode] [--no-enhance]
+                                   generate candidates (no prompt writing needed;
                                    appearance is enriched by gemini-3.5-flash-lite)
+  sequence <asset-dir> <explode|break|defeat|collect> [--fps 8]
+  sequence <asset-dir> --frames "glowing red-hot|huge fireball|debris on the floor"
+                                   frame-by-frame sprite sheet (edits of the picked image)
+  effects <asset-dir> <list> [--color "#hex"]
+                                   set runtime Phaser effects (glow, glow-pulse, hit-flash,
+                                   rainbow, float, spin, coin-flip, pulse; "none" clears)
   pick <character-dir> <i>         build candidate i: layers + rig + anims + out/
   export <character-dir>           re-bake out/ (gif, sheets) after edits
   studio [workspace|sprite-dir] [--port N]  open the local studio (default ./assets)
@@ -52,6 +59,22 @@ function fail(msg) {
 if (cmd === "create") {
   const ws = rest[0];
   if (!ws || ws.startsWith("-")) fail(`missing workspace. Fix: \`pixart create ./assets --kind quadruped --subject pug\`.`);
+  // Reject anything we don't understand — silently defaulting (e.g. a
+  // quoted "--kind item --subject orb" arriving as ONE arg) makes dogs.
+  const VALUED = ["--kind", "--subject", "--details", "--size", "--style", "--proportions", "--name", "-n", "--pick", "--spec", "--prompt", "--model", "--effects", "--color", "--sequence"];
+  const BOOL = ["--no-enhance"];
+  for (let i = 1; i < rest.length; i++) {
+    const a = rest[i];
+    if (VALUED.includes(a)) { i++; continue; }
+    if (BOOL.includes(a)) continue;
+    fail(`unexpected argument: ${JSON.stringify(a)}. Fix: pass flags separately, e.g. --kind item --subject orb (known: ${[...VALUED, ...BOOL].join(" ")}).`);
+  }
+  // Validate cheap things BEFORE any paid generation or disk writes.
+  if (flag("--sequence") && flag("--pick") === undefined) fail(`--sequence needs --pick. Fix: add --pick 0 (frames are edits of the picked image).`);
+  if (flag("--sequence")) {
+    const { SEQUENCE_TEMPLATES } = await import("@pixart/ai");
+    if (!SEQUENCE_TEMPLATES.some((t) => t.id === flag("--sequence"))) fail(`unknown sequence: ${flag("--sequence")}. Fix: use ${SEQUENCE_TEMPLATES.map((t) => t.id).join(", ")}.`);
+  }
   const { readFileSync } = await import("node:fs");
   const { startCharacter, generateCandidates, saveCandidates, pickCandidate } = await import("@pixart/ai/workspace");
   const { makeNanoBananaProvider, enhanceSpec } = await import("@pixart/ai/node");
@@ -64,6 +87,8 @@ if (cmd === "create") {
         kind: flag("--kind"), subject: flag("--subject"), details: flag("--details"),
         size: size === undefined ? undefined : Number(size), style: flag("--style"),
         proportions: flag("--proportions"), promptOverride: flag("--prompt"),
+        effects: flag("--effects") === undefined ? undefined : flag("--effects") === "none" ? [] : flag("--effects").split(","),
+        effectColor: flag("--color"),
       }).filter(([, v]) => v !== undefined)),
     };
     const model = flag("--model", "nano-banana");
@@ -85,11 +110,44 @@ if (cmd === "create") {
     const candidates = saveCandidates(dir, images);
     const pickArg = flag("--pick");
     const picked = pickArg === undefined ? null : pickCandidate(dir, Number(pickArg));
+    let sequence = null;
+    if (flag("--sequence")) {
+      const { makeSequence } = await import("@pixart/ai/workspace");
+      if (!asJson) console.error(`[${slug}] generating ${flag("--sequence")} frames…`);
+      sequence = await makeSequence(dir, makeNanoBananaProvider({ model }), { template: flag("--sequence") });
+      picked.exported = sequence.exported;
+    }
     out(
-      { ok: true, dir, slug, prompt: meta.prompt, description: meta.spec.description ?? null, candidates, errors, picked: picked ? { exported: picked.exported, warnings: picked.built.warnings } : null },
+      { ok: true, dir, slug, prompt: meta.prompt, description: meta.spec.description ?? null, candidates, errors, picked: picked ? { exported: picked.exported, warnings: picked.built.warnings } : null, sequence: sequence ? { name: sequence.name, frames: sequence.frames, width: sequence.width, height: sequence.height } : null },
       `created ${dir}\n${candidates.map((c) => "  " + c).join("\n")}${errors.length ? `\nwarnings: ${errors.join("; ")}` : ""}\n` +
         (picked ? `picked ${pickArg}: ${picked.exported.join(", ")}${picked.built.warnings.length ? `\n${picked.built.warnings.join("\n")}` : ""}` : `Fix: n/a — view the PNGs, then \`pixart pick ${dir} <i>\`.`),
     );
+  } catch (e) {
+    fail(e instanceof Error ? e.message : String(e));
+  }
+} else if (cmd === "sequence") {
+  const dir = rest[0];
+  const template = rest[1] && !rest[1].startsWith("--") ? rest[1] : undefined;
+  const frames = flag("--frames");
+  if (!dir || (!template && !frames)) fail(`usage. Fix: \`pixart sequence ./assets/barrel explode\` or --frames "red-hot|fireball|debris".`);
+  const { makeSequence } = await import("@pixart/ai/workspace");
+  const { makeNanoBananaProvider } = await import("@pixart/ai/node");
+  try {
+    const fps = flag("--fps");
+    const r = await makeSequence(dir, makeNanoBananaProvider({ model: flag("--model", "nano-banana") }), {
+      template, frames: frames ? frames.split("|") : undefined, name: flag("--name"), fps: fps === undefined ? undefined : Number(fps),
+    });
+    out({ ok: true, dir, ...r }, `${r.name}: ${r.frames.length} frames @ ${r.width}x${r.height}\n${r.exported.filter((f) => f.includes(r.name) || f.includes("phaser")).map((f) => "  " + f).join("\n")}`);
+  } catch (e) {
+    fail(e instanceof Error ? e.message : String(e));
+  }
+} else if (cmd === "effects") {
+  const [dir, list] = rest;
+  if (!dir || list === undefined) fail(`usage. Fix: \`pixart effects ./assets/orb glow-pulse,float --color "#7df9ff"\` (or "none").`);
+  const { setEffects } = await import("@pixart/ai/workspace");
+  try {
+    const r = setEffects(dir, list === "none" ? [] : list, flag("--color"));
+    out({ ok: true, dir, ...r }, `effects: ${r.effects.join(", ") || "(none)"} · color ${r.color}\n${r.exported.filter((f) => f.includes("phaser")).map((f) => "  " + f).join("\n")}`);
   } catch (e) {
     fail(e instanceof Error ? e.message : String(e));
   }

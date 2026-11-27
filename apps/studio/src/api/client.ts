@@ -26,6 +26,7 @@ export interface PixartDoc {
   palette: RGBAColor[];
   rig: PixartRig | null;
   anims: Record<string, Clip>;
+  flipbooks?: Record<string, { fps: number; loop: boolean; frames: string[] }>;
 }
 
 async function parse(res: Response): Promise<{ ok: boolean; error?: string } & Record<string, unknown>> {
@@ -103,12 +104,14 @@ export interface CharacterSummary {
   dir: string;
   name: string;
   description: string;
-  kind: "humanoid" | "quadruped" | null;
+  kind: "humanoid" | "quadruped" | "monster" | "item" | "obstacle" | null;
   width: number | null;
   height: number | null;
   anims: string[];
   candidates: number;
   picked: number | null;
+  effects: string[];
+  effectColor: string | null;
   preview: string | null;
   updatedAt: number;
 }
@@ -121,6 +124,7 @@ export interface CharacterMeta {
   candidates: string[];
   picked: number | null;
   warnings?: string[];
+  sequence?: { name: string; template: string | null; instructions: string[]; fps: number; renders: string[] };
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
@@ -147,4 +151,13 @@ export const createCharacterApi = (ws: string, spec: CharacterSpec, name?: strin
 export const addCandidateApi = (dir: string): Promise<{ file: string }> => post("/api/candidate", { dir });
 export const pickApi = (dir: string, index: number): Promise<{ layers: string[]; anims: string[]; warnings: string[]; exported: string[] }> =>
   post("/api/pick", { dir, index });
+export const sequenceApi = (dir: string, opts: { template?: string; frames?: string[]; fps?: number }): Promise<{ name: string; frames: string[]; width: number; height: number; exported: string[] }> =>
+  post("/api/sequence", { dir, ...opts });
+export const effectsApi = (dir: string, effects: string[], color?: string): Promise<{ effects: string[]; color: string; exported: string[] }> =>
+  post("/api/effects", { dir, effects, color });
+export async function fileText(dir: string, file: string): Promise<string> {
+  const res = await fetch(fileUrl(dir, file, Date.now()));
+  if (!res.ok) throw new Error(`cannot read ${file}. Fix: re-export.`);
+  return res.text();
+}
 export const exportApi = (dir: string): Promise<{ exported: string[] }> => post("/api/export", { dir });

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { PawPrint, Plus, User, WandSparkles } from "lucide-react";
+import { Plus, WandSparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PixelImg } from "@/components/Chip";
+import { KindIcon } from "@/components/KindIcon";
 import { fileUrl, getWorkspace, type CharacterSummary } from "../api/client.js";
 import { href, navigate, useWorkspace } from "../router.js";
 
@@ -35,7 +36,7 @@ export function GalleryPage() {
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Describe a character… e.g. a cute little pug"
+            placeholder="Describe anything… a cute pug, a floating power-up orb, an explosive barrel"
             aria-label="describe a character"
             className="h-10 pl-9 text-sm w-full"
           />
@@ -65,7 +66,7 @@ export function GalleryPage() {
               className="w-full h-full min-h-[220px] rounded-xl border border-dashed border-border flex flex-col items-center justify-center gap-2 text-muted-foreground hover:bg-card cursor-pointer"
             >
               <Plus className="size-6" />
-              New character
+              New asset
             </button>
           </li>
           {chars.map((c) => (
@@ -76,7 +77,7 @@ export function GalleryPage() {
               >
                 <div className="aspect-square bg-[conic-gradient(#1f1e26_25%,#26252e_0_50%,#1f1e26_0_75%,#26252e_0)] bg-[length:16px_16px] flex items-center justify-center">
                   {c.preview ? (
-                    <PixelImg src={fileUrl(c.dir, c.preview, c.updatedAt)} alt={c.name} className="w-4/5 h-4/5" />
+                    <PixelImg src={fileUrl(c.dir, c.preview, c.updatedAt)} alt={c.name} className={c.anims.length ? "w-4/5 h-4/5" : "w-1/2 h-1/2"} />
                   ) : c.candidates > 0 ? (
                     <span className="text-xs text-muted-foreground">pick a candidate</span>
                   ) : (
@@ -85,11 +86,11 @@ export function GalleryPage() {
                 </div>
                 <div className="px-3 py-2 space-y-0.5">
                   <p className="flex items-center gap-1.5 font-medium truncate">
-                    {c.kind === "quadruped" ? <PawPrint className="size-3.5 shrink-0" /> : <User className="size-3.5 shrink-0" />}
+                    <KindIcon kind={c.kind} className="size-3.5 shrink-0" />
                     <span className="truncate">{c.name}</span>
                   </p>
                   <p className="text-xs text-muted-foreground truncate">
-                    {c.width ? `${c.width}×${c.height}` : "—"} · {c.anims.length ? c.anims.join(", ") : "not built"}
+                    {c.width ? `${c.width}×${c.height}` : "—"} · {c.anims.length ? c.anims.join(", ") : c.width ? (c.effects.length ? c.effects.join(", ") : "sprite") : "not built"}
                   </p>
                 </div>
               </a>

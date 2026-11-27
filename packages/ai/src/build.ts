@@ -4,7 +4,7 @@
 // A failed split degrades to a single layer + idle, never a dead end.
 import { closePinholes, makeLayerStack, makePalette, type RGBA } from "@pixart/core";
 import { bakeClipFrames, makeClip, type BoneDef, type Clip, type SkinBinding, type Vec } from "@pixart/rig";
-import type { CharacterSpec } from "./character.js";
+import { isRigged, type CharacterSpec } from "./character.js";
 import { addOutline, keyOutBackground, pixelize, type Pixelized } from "./pixelize.js";
 import { splitBiped, splitQuadruped, type LuminanceAt } from "./segment.js";
 
@@ -172,6 +172,78 @@ export function rigPixelized(px: Pixelized, spec: Pick<CharacterSpec, "kind" | "
       warnings: [`auto-rig skipped (idle only): ${why}`],
     };
   }
+}
+
+/**
+ * Opaque bounds of an RGBA image, ignoring stray specks: a row/column only
+ * counts when it holds >= `minRun` opaque pixels (key-out leaves dust).
+ */
+export function opaqueBounds(
+  rgba: Uint8ClampedArray, w: number, h: number, minRun = Math.max(2, Math.round(Math.min(w, h) * 0.004)),
+): { x: number; y: number; w: number; h: number } | null {
+  const rows = new Uint32Array(h);
+  const cols = new Uint32Array(w);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (rgba[(y * w + x) * 4 + 3]! >= 128) {
+        rows[y]!++;
+        cols[x]!++;
+      }
+    }
+  }
+  const first = (a: Uint32Array): number => a.findIndex((n) => n >= minRun);
+  const last = (a: Uint32Array): number => {
+    for (let i = a.length - 1; i >= 0; i--) if (a[i]! >= minRun) return i;
+    return -1;
+  };
+  const y0 = first(rows), y1 = last(rows), x0 = first(cols), x1 = last(cols);
+  if (y0 < 0 || x0 < 0) return null;
+  return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+
+function crop(rgba: Uint8ClampedArray, w: number, box: { x: number; y: number; w: number; h: number }): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(box.w * box.h * 4);
+  for (let y = 0; y < box.h; y++) {
+    out.set(rgba.subarray(((box.y + y) * w + box.x) * 4, ((box.y + y) * w + box.x + box.w) * 4), y * box.w * 4);
+  }
+  return out;
+}
+
+/**
+ * Simple asset (monster / item / obstacle): one tight sprite, no rig, no
+ * baked clips — motion and sparkle come from runtime effects. Crops to the
+ * object at full resolution, then pixelizes so the LONGEST side = size
+ * (a 32px rifle is ~32x12, not a 32x32 box of air).
+ */
+export function buildSimple(rgba: Uint8ClampedArray, w: number, h: number, spec: CharacterSpec): BuiltCharacter {
+  const keyed = keyOutBackground(rgba, w, h);
+  const box = opaqueBounds(keyed, w, h);
+  if (!box) throw new Error(`nothing left after background removal. Fix: pick another candidate or regenerate.`);
+  const cropped = crop(keyed, w, box);
+  // 1px pad each side keeps the outline from clipping at the edges.
+  const inner = Math.max(1, spec.size - 2);
+  const k = inner / Math.max(box.w, box.h);
+  const outW = Math.max(1, Math.round(box.w * k));
+  const outH = Math.max(1, Math.round(box.h * k));
+  const px = pixelize(cropped, box.w, box.h, { outW, outH, mode: "clean", maxColors: MAX_COLORS[spec.style] });
+  const W = outW + 2;
+  const H = outH + 2;
+  const padded = new Uint8Array(W * H);
+  for (let y = 0; y < outH; y++) padded.set(px.indices.subarray(y * outW, (y + 1) * outW), (y + 1) * W + 1);
+  const outlined = addOutline({ width: W, height: H, indices: padded, palette: px.palette });
+  return {
+    width: W, height: H,
+    palette: outlined.palette.map((c) => [...c] as RGBA),
+    layers: [{ name: "body", indices: outlined.indices }],
+    rig: null,
+    anims: {},
+    warnings: [],
+  };
+}
+
+/** Any kind: characters get rigged + animated, assets get a tight sprite. */
+export function buildAsset(rgba: Uint8ClampedArray, w: number, h: number, spec: CharacterSpec): BuiltCharacter {
+  return isRigged(spec.kind) ? buildCharacter(rgba, w, h, spec) : buildSimple(rgba, w, h, spec);
 }
 
 /** Full pipeline from a raw model render. */

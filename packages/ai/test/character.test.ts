@@ -76,7 +76,7 @@ describe("prompt enhancement", () => {
     expect(p).toContain("of a stout fawn pug with a red leather collar");
     expect(p).not.toContain("curled tail"); // preset phrase replaced
     expect(p).toContain("all four legs clearly separated");
-    expect(p).toContain("#FF00FF");
+    expect(p).toContain("#00FF00"); // "red leather collar" → contrast backdrop
   });
   it("cleans replies and strips pipeline clauses", () => {
     expect(cleanDescription('Description: "a grey wolf with amber eyes, side view facing left, on a white background."'))
@@ -92,6 +92,13 @@ describe("prompt enhancement", () => {
     expect(pink).toContain("#00FF00");
     expect(pink).not.toContain("#FF00FF");
     expect(buildPrompt(validateSpec({ kind: "humanoid", subject: "wizard", details: "purple robe" }))).toContain("#00FF00");
+    // The squid case: red subjects must not sit on magenta.
+    expect(buildPrompt(validateSpec({ kind: "monster", subject: "red scary giant squid monster" }))).toContain("#00FF00");
+    // Green subjects keep magenta; mixed families get blue.
+    expect(buildPrompt(validateSpec({ kind: "monster", subject: "slime" }))).toContain("#FF00FF");
+    expect(buildPrompt(validateSpec({ kind: "humanoid", subject: "elf", details: "red hat and green tunic" }))).toContain("#0000FF");
+    // Preset phrases count: the explosive barrel preset is red.
+    expect(buildPrompt(validateSpec({ kind: "obstacle", subject: "barrel" }))).toContain("#00FF00");
   });
   it("request tells the model to stay out of the pipeline's lane", () => {
     const { system, user } = buildEnhanceRequest(validateSpec({ kind: "humanoid", subject: "wizard", details: "purple hat", size: 32 }));

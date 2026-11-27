@@ -26,6 +26,16 @@ export interface PixartDoc {
   palette: RGBAColor[];
   rig: PixartRig | null;
   anims: Record<string, Clip>;
+  /** Frame-by-frame sequences (e.g. explode: intact → hot → fireball →
+   * debris). Each frame is a layer in `layers`; only one shows at a time. */
+  flipbooks?: Record<string, Flipbook>;
+}
+
+export interface Flipbook {
+  fps: number;
+  loop: boolean;
+  /** Layer names, in play order. */
+  frames: string[];
 }
 
 export function blankDoc(width: number, height: number): PixartDoc {
@@ -52,6 +62,7 @@ export function readPixartJson(spriteDir: string): PixartDoc {
   doc.anims ??= {};
   validateRig(doc, path);
   validateAnims(doc, path);
+  validateFlipbooks(doc, path);
   return doc;
 }
 
@@ -101,6 +112,19 @@ function validateAnims(doc: PixartDoc, path: string): void {
       for (const id of Object.keys(frame)) {
         if (!ids.has(id)) throw new Error(`${path} clip ${name} poses unknown bone ${id}. Fix: pose a bone id in the rig.`);
       }
+    }
+  }
+}
+
+/** Flipbook frames must name existing layers. */
+function validateFlipbooks(doc: PixartDoc, path: string): void {
+  const names = new Set(doc.layers.map((l) => l.name));
+  for (const [name, fb] of Object.entries(doc.flipbooks ?? {})) {
+    if (!fb || typeof fb.fps !== "number" || !Array.isArray(fb.frames) || fb.frames.length === 0) {
+      throw new Error(`${path} flipbook ${name} needs { fps, loop, frames: [layer…] }. Fix: regenerate it with \`pixart sequence\`.`);
+    }
+    for (const f of fb.frames) {
+      if (!names.has(f)) throw new Error(`${path} flipbook ${name} uses unknown layer ${f}. Fix: list layer names from layers.`);
     }
   }
 }

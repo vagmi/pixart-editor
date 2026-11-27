@@ -27,6 +27,54 @@ editor frame strip/timeline; handlers import `@pixart/ai` from `dist`, so
 restart the dev server after rebuilding packages (or switch the plugin to
 `ssrLoadModule` on src). Then rotations (reference-image edits).
 
+## Status (2026-11-27, session 4) — transparency (key-out) rewrite
+
+BUG (user report): red squid on magenta lost its body — global color key
+deleted every pixel within 60 of the backdrop (21% of the squid's centre).
+FIX (deterministic, no model): edge-gated border flood fill (Sobel = the
+core of Canny; the outline is a wall), enclosed pockets only when flat +
+tight match, 2px fringe cleanup, frame strip first. Prevention: backdrop
+picks contrast from named colors (red/pink/purple → green, green → magenta,
+both → blue; preset phrases count). Sequences name the ORIGINAL render's
+measured backdrop. Verified on the user's 4 squid renders + all earlier
+renders (33/33 rig, 12 simple) — ~150-200ms per 1024² render.
+FALLBACK IF NEEDED: optional ML mask (u2netp ≈4.7MB ONNX via
+onnxruntime) behind a mask-provider interface — not added (native dep).
+
+## Status (2026-11-27, session 3) — frame sequences (flipbooks)
+
+DONE: `makeSequence` = per-frame Gemini image EDITS of the picked render
+(reference image as inline_data), templates explode/break/defeat/collect or
+custom frames; `buildSequence` = one union crop, frame-0 scale (intact
+sprite keeps its size), one shared palette. Stored as layers + doc
+`flipbooks`; export → one-row sheet + GIF; Phaser code rests on frame 0 and
+exposes `sprite.play<Name>()` (one-shot, holds last frame). Studio: Frame
+sequence panel (templates, editable frame steps, regenerate), editor shows
+flipbook frames solo. CLI `sequence`, `create --sequence`. Verified live
+(drum explode, slime defeat via UI) and in real Phaser 4.2.1 (rest frame 0,
+plays 1→3 once, completes, holds debris). Cheap flag validation now runs
+before any paid call.
+
+LIMITS: one flipbook per asset; frame positions trust the edit model's
+composition (no re-registration if a frame drifts — regenerate).
+
+## Status (2026-11-27, session 2) — simple assets + Phaser effects
+
+DONE: kinds monster/item/obstacle (generic presets, per-kind framing,
+sizes = longest side, tight crop at full res then pixelize, 1px outline
+pad, no rig). Effects = runtime data → `out/phaser.json` + `out/phaser.js`
+(Phaser 4 filters: Glow, ColorMatrix hit-flash/hue; tweens: float, spin,
+coin-flip, pulse). `pixart effects` + studio effect chips re-export without
+regenerating. Quick-create infers kind + effects from adjectives.
+Verified: generated code run in real Phaser 4.2.1 WebGL (no errors;
+outerStrength tween, float, spritesheet anims). Found there: pulsing glow
+clipped to a box → padding override, and setPaddingOverride needs
+negative left/top to enlarge (docs example misleading).
+
+NEXT: projectiles/VFX as baked frame strips (muzzle flash, explosions)
+if filters aren't enough; tilesets; real Phaser preview in the studio
+instead of the CSS approximation (needs an ADR for the phaser dep).
+
 ## Problem
 
 Today a user must (1) type a filesystem path, (2) write a prompt that

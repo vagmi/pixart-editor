@@ -1,0 +1,227 @@
+// Runtime effects as data, not baked pixels. Simple assets (pickups,
+// projectiles, monsters, obstacles) get their sparkle from Phaser 4 filters
+// and tweens at runtime, so the art stays a single clean sprite that artists
+// can repaint without re-baking anything. This module emits:
+//   - phaser.json  (machine-readable: agents/engines consume it)
+//   - phaser.js    (paste-ready preload/add functions for a Phaser 4 scene)
+// Filter API per Phaser 4.2.1 docs: sprite.enableFilters(), then
+// sprite.filters.internal.addGlow(color, outer, inner, scale) /
+// addColorMatrix() → .colorMatrix.brightness(v) / .hue(deg). WebGL only.
+
+export type EffectId = "glow" | "glow-pulse" | "hit-flash" | "rainbow" | "float" | "spin" | "coin-flip" | "pulse";
+
+export interface EffectDef {
+  id: EffectId;
+  label: string;
+  /** "filter" = Phaser 4 filter (WebGL), "tween" = transform tween. */
+  type: "filter" | "tween";
+  blurb: string;
+  /** Uses the asset's effect color. */
+  colored?: boolean;
+}
+
+export const EFFECTS: EffectDef[] = [
+  { id: "glow", label: "Glow", type: "filter", blurb: "Soft halo around the sprite", colored: true },
+  { id: "glow-pulse", label: "Pulsing glow", type: "filter", blurb: "Halo that breathes in and out", colored: true },
+  { id: "hit-flash", label: "Hit flash", type: "filter", blurb: "sprite.flash() blinks it white (damage)" },
+  { id: "rainbow", label: "Rainbow", type: "filter", blurb: "Cycles hue (invincibility, rare loot)" },
+  { id: "float", label: "Float", type: "tween", blurb: "Bobs gently up and down" },
+  { id: "spin", label: "Spin", type: "tween", blurb: "Rotates continuously" },
+  { id: "coin-flip", label: "Coin flip", type: "tween", blurb: "Flips around its vertical axis" },
+  { id: "pulse", label: "Pulse", type: "tween", blurb: "Grows and shrinks slightly" },
+];
+
+const EFFECT_IDS = new Set<string>(EFFECTS.map((e) => e.id));
+
+export function isEffectId(v: unknown): v is EffectId {
+  return typeof v === "string" && EFFECT_IDS.has(v);
+}
+
+/** Normalize a user/agent effect list: known ids, deduped, stable order. */
+export function normalizeEffects(raw: unknown): EffectId[] {
+  const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[\s,]+/) : [];
+  const bad = list.filter((v) => v !== "" && !isEffectId(v));
+  if (bad.length) {
+    throw new Error(`unknown effect: ${bad.join(", ")}. Fix: use ${EFFECTS.map((e) => e.id).join(", ")}.`);
+  }
+  // spin and coin-flip both own rotation/scaleX → keep one.
+  const set = new Set(list as EffectId[]);
+  if (set.has("spin") && set.has("coin-flip")) set.delete("spin");
+  if (set.has("glow") && set.has("glow-pulse")) set.delete("glow");
+  return EFFECTS.map((e) => e.id).filter((id) => set.has(id));
+}
+
+export function parseHexColor(hex: string | undefined, fallback = "#ffd479"): string {
+  const h = (hex ?? fallback).trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(h)) throw new Error(`bad color: ${hex}. Fix: use #rrggbb, e.g. #ffd479.`);
+  return h.toLowerCase();
+}
+
+export interface PhaserAnimation {
+  key: string;
+  sheet: string;
+  frameWidth: number;
+  frameHeight: number;
+  frames: number;
+  frameRate: number;
+  repeat: number;
+  /** false = one-shot sequence triggered from game code (explode, defeat);
+   * the sprite rests on frame 0 and `sprite.play<Key>()` runs it. */
+  autoplay?: boolean;
+}
+
+export interface PhaserManifest {
+  version: 1;
+  engine: "phaser@4";
+  key: string;
+  kind: string;
+  /** Static sprite (first frame for animated characters). */
+  image: string;
+  width: number;
+  height: number;
+  /** Suggested arcade body = opaque bounds. */
+  body: { width: number; height: number; offsetX: number; offsetY: number };
+  flipX: boolean;
+  animations: PhaserAnimation[];
+  effects: { id: EffectId; color?: string }[];
+}
+
+export function makeManifest(input: {
+  key: string;
+  kind: string;
+  width: number;
+  height: number;
+  body: PhaserManifest["body"];
+  animations?: PhaserAnimation[];
+  effects?: EffectId[];
+  color?: string;
+  flipX?: boolean;
+}): PhaserManifest {
+  const color = parseHexColor(input.color);
+  const effects = normalizeEffects(input.effects ?? []);
+  return {
+    version: 1,
+    engine: "phaser@4",
+    key: input.key,
+    kind: input.kind,
+    image: "sprite.png",
+    width: input.width,
+    height: input.height,
+    body: input.body,
+    flipX: input.flipX ?? false,
+    animations: input.animations ?? [],
+    effects: effects.map((id) => (EFFECTS.find((e) => e.id === id)!.colored ? { id, color } : { id })),
+  };
+}
+
+function pascal(key: string): string {
+  return key.replace(/(^|[^a-zA-Z0-9]+)([a-zA-Z0-9])/g, (_, __, c: string) => c.toUpperCase()).replace(/^[0-9]/, "_$&");
+}
+
+const hex0x = (c: string): string => `0x${c.slice(1)}`;
+
+/** Filter padding (px) so a glow at outerStrength 6 is never clipped.
+ * Phaser 4.2.1 setPaddingOverride(left, top, right, bottom) builds
+ * Rectangle(left, top, right-left, bottom-top): to ENLARGE, left/top must be
+ * negative (verified in the shipped source; (16,16,16,16) = zero-size box,
+ * which made the sprite vanish). */
+const GLOW_PAD = 16;
+
+/** Paste-ready Phaser 4 code for one asset. Pure string; tests parse it. */
+export function phaserSnippet(m: PhaserManifest): string {
+  const name = pascal(m.key);
+  const L: string[] = [];
+  L.push(`// Generated by pixart for Phaser 4 (${m.key}). Filters need the WebGL renderer.`);
+  L.push(`// Files: ${[m.image, ...m.animations.map((a) => a.sheet)].join(", ")} (next to this file).`);
+  L.push(`export function preload${name}(scene, baseUrl = "assets/${m.key}/out/") {`);
+  L.push(`  scene.load.image(${JSON.stringify(m.key)}, baseUrl + ${JSON.stringify(m.image)});`);
+  for (const a of m.animations) {
+    L.push(`  scene.load.spritesheet(${JSON.stringify(`${m.key}-${a.key}`)}, baseUrl + ${JSON.stringify(a.sheet)}, { frameWidth: ${a.frameWidth}, frameHeight: ${a.frameHeight} });`);
+  }
+  L.push(`}`);
+  L.push(``);
+  L.push(`export function add${name}(scene, x, y) {`);
+  const looping = m.animations.filter((a) => a.autoplay !== false);
+  const triggered = m.animations.filter((a) => a.autoplay === false);
+  for (const a of triggered) {
+    const k = JSON.stringify(`${m.key}-${a.key}`);
+    L.push(`  if (!scene.anims.exists(${k})) {`);
+    L.push(`    scene.anims.create({ key: ${k}, frames: scene.anims.generateFrameNumbers(${k}, { start: 0, end: ${a.frames - 1} }), frameRate: ${a.frameRate}, repeat: ${a.repeat} });`);
+    L.push(`  }`);
+  }
+  const first = looping[0];
+  if (first) {
+    for (const a of looping) {
+      const k = JSON.stringify(`${m.key}-${a.key}`);
+      L.push(`  if (!scene.anims.exists(${k})) {`);
+      L.push(`    scene.anims.create({ key: ${k}, frames: scene.anims.generateFrameNumbers(${k}, { start: 0, end: ${a.frames - 1} }), frameRate: ${a.frameRate}, repeat: ${a.repeat} });`);
+      L.push(`  }`);
+    }
+    const idle = m.animations.find((a) => a.key === "idle") ?? first;
+    L.push(`  const sprite = scene.add.sprite(x, y, ${JSON.stringify(`${m.key}-${idle.key}`)});`);
+    L.push(`  sprite.play(${JSON.stringify(`${m.key}-${idle.key}`)});`);
+  } else if (triggered[0]) {
+    // Rest on frame 0 of the sequence sheet so playing it never pops.
+    L.push(`  const sprite = scene.add.sprite(x, y, ${JSON.stringify(`${m.key}-${triggered[0].key}`)}, 0);`);
+  } else {
+    L.push(`  const sprite = scene.add.sprite(x, y, ${JSON.stringify(m.key)});`);
+  }
+  for (const a of triggered) {
+    const k = JSON.stringify(`${m.key}-${a.key}`);
+    L.push(`  // Play once (holds the last frame): e.g. on hit → sprite.flash?.(); sprite.play${pascal(a.key)}();`);
+    L.push(`  sprite.play${pascal(a.key)} = () => sprite.play(${k});`);
+  }
+  if (m.flipX) L.push(`  sprite.setFlipX(true);`);
+  const filters = m.effects.filter((e) => EFFECTS.find((d) => d.id === e.id)!.type === "filter");
+  if (filters.length) L.push(`  sprite.enableFilters();`);
+  for (const e of m.effects) {
+    switch (e.id) {
+      case "glow":
+        L.push(`  const glow = sprite.filters.internal.addGlow(${hex0x(e.color!)}, 4, 0, 1);`);
+        L.push(`  glow.setPaddingOverride(-${GLOW_PAD}, -${GLOW_PAD}, ${GLOW_PAD}, ${GLOW_PAD}); // room for the halo past the sprite edge`);
+        break;
+      case "glow-pulse":
+        L.push(`  const glow = sprite.filters.internal.addGlow(${hex0x(e.color!)}, 2, 0, 1);`);
+        // Auto padding is sized for the starting strength; the pulse grows
+        // past it and gets clipped to a box (seen in real Phaser 4.2.1).
+        L.push(`  glow.setPaddingOverride(-${GLOW_PAD}, -${GLOW_PAD}, ${GLOW_PAD}, ${GLOW_PAD}); // room for the largest pulse`);
+        L.push(`  scene.tweens.add({ targets: glow, outerStrength: 6, duration: 600, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });`);
+        break;
+      case "hit-flash":
+        L.push(`  const flashMatrix = sprite.filters.internal.addColorMatrix();`);
+        L.push(`  // Call sprite.flash() when it takes damage.`);
+        L.push(`  sprite.flash = (ms = 80) => {`);
+        L.push(`    flashMatrix.colorMatrix.brightness(2.5);`);
+        L.push(`    scene.time.delayedCall(ms, () => flashMatrix.colorMatrix.brightness(1));`);
+        L.push(`  };`);
+        break;
+      case "rainbow":
+        L.push(`  const hueMatrix = sprite.filters.internal.addColorMatrix();`);
+        L.push(`  let hue = 0;`);
+        L.push(`  const cycleHue = () => { hue = (hue + 4) % 360; hueMatrix.colorMatrix.hue(hue); };`);
+        L.push(`  scene.events.on("update", cycleHue);`);
+        L.push(`  sprite.once("destroy", () => scene.events.off("update", cycleHue));`);
+        break;
+      case "float": {
+        const amp = Math.max(2, Math.round(m.height * 0.15));
+        L.push(`  scene.tweens.add({ targets: sprite, y: y - ${amp}, duration: 900, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });`);
+        break;
+      }
+      case "spin":
+        L.push(`  scene.tweens.add({ targets: sprite, angle: 360, duration: 1200, repeat: -1 });`);
+        break;
+      case "coin-flip":
+        L.push(`  scene.tweens.add({ targets: sprite, scaleX: -1, duration: 450, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });`);
+        break;
+      case "pulse":
+        L.push(`  scene.tweens.add({ targets: sprite, scale: 1.12, duration: 500, yoyo: true, repeat: -1, ease: "Sine.easeInOut" });`);
+        break;
+    }
+  }
+  L.push(`  return sprite;`);
+  L.push(`}`);
+  L.push(``);
+  L.push(`// Arcade physics body (opaque bounds): scene.physics.add.existing(sprite);`);
+  L.push(`// sprite.body.setSize(${m.body.width}, ${m.body.height}).setOffset(${m.body.offsetX}, ${m.body.offsetY});`);
+  return L.join("\n") + "\n";
+}

@@ -1,19 +1,23 @@
 // @pixart/ai — provider interface + pixelize pipeline (pure).
-export { downscaleArea, extractPalette, cleanupIsolated, pixelize, addOutline, keyOutBackground, estimateBackdrop } from "./pixelize.js";
+export { downscaleArea, extractPalette, cleanupIsolated, pixelize, addOutline, keyOutBackground, estimateBackdrop, colorEdges } from "./pixelize.js";
 export {
   rowRuns, findLegs, detectFacingRight, dedupeLegs, groupSides, splitSideMasks, splitQuadruped,
   findBipedLegs, splitBiped,
 } from "./segment.js";
 export type { RunRow, LegTrack, LuminanceAt, QuadrupedSplit, BipedSplit } from "./segment.js";
 export {
-  QUADRUPED_SUBJECTS, HUMANOID_SUBJECTS, STYLES, PROPORTIONS, SIZES, VIEWS, DETAIL_HINTS, DEFAULT_SPEC,
+  QUADRUPED_SUBJECTS, HUMANOID_SUBJECTS, MONSTER_SUBJECTS, ITEM_SUBJECTS, OBSTACLE_SUBJECTS, KINDS, kindInfo, isRigged, presetFor, STYLES, PROPORTIONS, SIZES, VIEWS, DETAIL_HINTS, DEFAULT_SPEC,
   subjectsFor, validateSpec, subjectPhrase, buildPrompt, describeSpec, slugify, guessSpec,
   cleanDescription, buildEnhanceRequest, backdropFor,
 } from "./character.js";
 export type {
-  CharacterSpec, CharacterKind, CharacterView, CharacterStyle, CharacterProportions, Preset,
+  CharacterSpec, CharacterKind, KindInfo, CharacterView, CharacterStyle, CharacterProportions, Preset,
 } from "./character.js";
-export { buildCharacter, rigPixelized, pixelizeForSpec, bakeAnimation, scaleMask, SEGMENT_SIZE } from "./build.js";
+export { buildCharacter, buildSimple, buildAsset, opaqueBounds, rigPixelized, pixelizeForSpec, bakeAnimation, scaleMask, SEGMENT_SIZE } from "./build.js";
+export { SEQUENCE_TEMPLATES, templatesFor, sequenceFramePrompt, buildSequence, unifyPalettes } from "./sequence.js";
+export type { SequenceTemplate, SequenceFrames, RenderInput } from "./sequence.js";
+export { EFFECTS, isEffectId, normalizeEffects, parseHexColor, makeManifest, phaserSnippet } from "./effects.js";
+export type { EffectId, EffectDef, PhaserManifest, PhaserAnimation } from "./effects.js";
 export type { BuiltCharacter, BuiltLayer } from "./build.js";
 export type {
   GenerateRequest,

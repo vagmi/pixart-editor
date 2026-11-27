@@ -160,7 +160,8 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       setLayers(nextLayers);
       setPalette(pal);
       // Default to the visible main layer, not a leg hidden behind it.
-      setSelectedLayer((nextLayers.find((l) => l.name === "body") ?? nextLayers[nextLayers.length - 1])?.name ?? null);
+      const firstFrame = Object.values(nextDoc.flipbooks ?? {})[0]?.frames[0];
+      setSelectedLayer(firstFrame ?? (nextLayers.find((l) => l.name === "body") ?? nextLayers[nextLayers.length - 1])?.name ?? null);
       setSelectedColor(pal.length > 1 ? 1 : 0);
       setRig(nextDoc.rig);
       setPose({});
@@ -427,6 +428,13 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   );
 
   const viewLayers = useMemo<RenderLayer[]>(() => {
+    // Flipbook docs (explode, defeat…): frames are layers shown ONE at a
+    // time — the selected frame, solo — never composited on each other.
+    const frames = Object.values(doc?.flipbooks ?? {}).flatMap((f) => f.frames);
+    if (frames.length) {
+      const solo = selectedLayer && frames.includes(selectedLayer) ? selectedLayer : frames[0];
+      return layers.filter((l) => l.name === solo).map((l) => ({ ...l, visible: true }));
+    }
     if (!doc || !rig || rig.bones.length === 0) return layers;
     if (!Object.values(pose).some((v) => v !== 0)) return layers;
     const pal = makePalette(palette);
@@ -438,7 +446,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     }
     const baked = bakePose(stack, rig.bones, {}, pose, rig.bindings, rig.origin);
     return [{ visible: true, indices: baked.data }];
-  }, [doc, layers, palette, rig, pose]);
+  }, [doc, layers, palette, rig, pose, selectedLayer]);
 
   const value = useMemo<ProjectContextValue>(
     () => ({

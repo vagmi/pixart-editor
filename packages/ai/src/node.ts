@@ -34,6 +34,13 @@ function b64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
+function bytesToB64(bytes: Uint8Array): string {
+  if (typeof Buffer !== "undefined") return Buffer.from(bytes).toString("base64");
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
 interface GenerateContentResponse {
   candidates?: { content?: { parts?: { text?: string; inlineData?: { mimeType?: string; data?: string } }[] } }[];
   error?: { message?: string };
@@ -61,7 +68,13 @@ export function makeNanoBananaProvider(opts: NanoBananaOptions = {}): ImageProvi
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: req.prompt }] }],
+          // Image editing: the reference image part goes before the text
+          // (Gemini REST: inline_data { mime_type, data } + text).
+          contents: [{
+            parts: req.reference
+              ? [{ inline_data: { mime_type: "image/png", data: bytesToB64(req.reference) } }, { text: req.prompt }]
+              : [{ text: req.prompt }],
+          }],
           generationConfig: {
             responseModalities: ["TEXT", "IMAGE"],
             imageConfig: { aspectRatio: "1:1" },

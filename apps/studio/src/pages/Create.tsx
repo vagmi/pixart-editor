@@ -1,21 +1,24 @@
 import { useMemo, useState } from "react";
-import { ArrowLeft, ChevronDown, LoaderCircle, PawPrint, Sparkles, User, WandSparkles } from "lucide-react";
+import { ArrowLeft, ChevronDown, LoaderCircle, Sparkles, WandSparkles } from "lucide-react";
 import {
-  DETAIL_HINTS, PROPORTIONS, SIZES, STYLES, VIEWS,
-  buildPrompt, describeSpec, guessSpec, subjectsFor, validateSpec,
-  type CharacterKind, type CharacterSpec,
+  DETAIL_HINTS, KINDS, PROPORTIONS, STYLES, VIEWS,
+  buildPrompt, describeSpec, guessSpec, isRigged, kindInfo, presetFor, subjectsFor, validateSpec,
+  type CharacterKind, type CharacterSpec, type EffectId,
 } from "@pixart/ai";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Chip, Section } from "@/components/Chip";
+import { EffectPreview, EffectsPicker } from "@/components/Effects";
+import { KIND_ICONS } from "@/components/KindIcon";
 import { cn } from "@/lib/utils";
 import { createCharacterApi, enhanceSpecApi } from "../api/client.js";
 import { href, navigate, useWorkspace } from "../router.js";
 
-const KIND_CARDS: { id: CharacterKind; label: string; blurb: string; Icon: typeof User }[] = [
-  { id: "humanoid", label: "Humanoid", blurb: "Knights, wizards, robots — walks on two legs", Icon: User },
-  { id: "quadruped", label: "Quadruped", blurb: "Dogs, cats, horses — walks on four legs", Icon: PawPrint },
-];
+
+const GROUPS = [
+  { id: "character", title: "Characters", hint: "Auto-rigged with baked walk animations." },
+  { id: "asset", title: "Game assets", hint: "One tight sprite; motion and sparkle come from Phaser filters." },
+] as const;
 
 function initialSpec(q: URLSearchParams): CharacterSpec {
   const text = q.get("q");
@@ -42,11 +45,24 @@ export function CreatePage({ q }: { q: URLSearchParams }) {
   const patch = (p: Partial<CharacterSpec>, keepDescription = false): void =>
     setSpec((s) => ({ ...s, ...p, ...(keepDescription ? {} : { description: undefined }) }));
 
+  /** Effects + color follow the preset until you pick another subject. */
+  const presetDefaults = (kind: CharacterKind, subject: string): Partial<CharacterSpec> => {
+    const p = presetFor({ kind, subject });
+    return { effects: p?.effects ?? [], effectColor: p?.color ?? "#ffd479" };
+  };
+
   const setKind = (kind: CharacterKind): void => {
     if (kind === spec.kind) return;
-    patch({ kind, subject: subjectsFor(kind)[0]!.id, details: undefined });
+    const info = kindInfo(kind);
+    patch({ kind, subject: info.defaultSubject, size: info.defaultSize, details: undefined, ...presetDefaults(kind, info.defaultSubject) });
     setCustomSubject("");
   };
+
+  const setSubject = (subject: string): void => patch({ subject, ...presetDefaults(spec.kind, subject) });
+  const info = kindInfo(spec.kind);
+  const effects = (spec.effects ?? []) as EffectId[];
+  const color = spec.effectColor ?? "#ffd479";
+  const rigged = isRigged(spec.kind);
 
   const addHint = (h: string): void => {
     const cur = spec.details?.trim();
@@ -85,42 +101,49 @@ export function CreatePage({ q }: { q: URLSearchParams }) {
       <header className="flex items-center gap-3">
         <Button variant="ghost" size="icon" aria-label="back to characters" onClick={() => navigate(href({ page: "gallery" }))}><ArrowLeft /></Button>
         <WandSparkles className="size-5 text-ring" />
-        <h1 className="text-lg font-semibold">Create character</h1>
+        <h1 className="text-lg font-semibold">Create {rigged ? "character" : spec.kind}</h1>
       </header>
 
-      <Section title="Character type">
-        <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="character type">
-          {KIND_CARDS.map(({ id, label, blurb, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              role="radio"
-              aria-checked={spec.kind === id}
-              onClick={() => setKind(id)}
-              className={cn(
-                "rounded-xl border p-4 flex flex-col items-center gap-2 text-center cursor-pointer transition-colors",
-                spec.kind === id ? "border-ring bg-ring/10" : "border-border bg-card hover:bg-secondary",
-              )}
-            >
-              <span className={cn("size-12 rounded-full flex items-center justify-center", spec.kind === id ? "bg-ring/80 text-background" : "bg-secondary")}>
-                <Icon className="size-6" />
-              </span>
-              <span className="font-semibold">{label}</span>
-              <span className="text-xs text-muted-foreground">{blurb}</span>
-            </button>
-          ))}
-        </div>
-      </Section>
+      <div className="grid gap-5 md:grid-cols-[2fr_3fr]">
+        {GROUPS.map((g) => (
+          <Section key={g.id} title={g.title} hint={g.hint}>
+            <div className={cn("grid gap-3", g.id === "character" ? "grid-cols-2" : "grid-cols-3")} role="radiogroup" aria-label={g.title}>
+              {KINDS.filter((k) => k.group === g.id).map(({ id, label, blurb }) => {
+                const Icon = KIND_ICONS[id];
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={spec.kind === id}
+                    onClick={() => setKind(id)}
+                    className={cn(
+                      "rounded-xl border p-3 flex flex-col items-center gap-1.5 text-center cursor-pointer transition-colors",
+                      spec.kind === id ? "border-ring bg-ring/10" : "border-border bg-card hover:bg-secondary",
+                    )}
+                  >
+                    <span className={cn("size-10 rounded-full flex items-center justify-center", spec.kind === id ? "bg-ring/80 text-background" : "bg-secondary")}>
+                      <Icon className="size-5" />
+                    </span>
+                    <span className="font-semibold">{label}</span>
+                    <span className="text-[11px] leading-tight text-muted-foreground">{blurb}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </Section>
+        ))}
+      </div>
 
-      <Section title={spec.kind === "humanoid" ? "Class" : "Animal"} hint="Pick one, or type your own.">
+      <Section title={info.subjectLabel} hint="Pick one, or type your own.">
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="subject">
           {presets.map((p) => (
-            <Chip key={p.id} active={spec.subject === p.id} onClick={() => { patch({ subject: p.id }); setCustomSubject(""); }}>{p.label}</Chip>
+            <Chip key={p.id} active={spec.subject === p.id} onClick={() => { setSubject(p.id); setCustomSubject(""); }}>{p.label}</Chip>
           ))}
           <Input
             value={customSubject}
             onChange={(e) => { setCustomSubject(e.target.value); if (e.target.value.trim()) patch({ subject: e.target.value }); }}
-            placeholder={spec.kind === "humanoid" ? "other… e.g. space pirate" : "other… e.g. axolotl"}
+            placeholder={({ humanoid: "other… e.g. space pirate", quadruped: "other… e.g. axolotl", monster: "other… e.g. jellyfish", item: "other… e.g. laser rifle", obstacle: "other… e.g. oil drum" } as const)[spec.kind]}
             aria-label="custom subject"
             className={cn("h-8 w-[200px]", !isPreset && "border-ring")}
           />
@@ -165,9 +188,9 @@ export function CreatePage({ q }: { q: URLSearchParams }) {
       </Section>
 
       <div className="grid gap-6 md:grid-cols-2">
-        <Section title="Size" hint="Height of the final sprite in pixels.">
+        <Section title="Size" hint={info.sizeHint}>
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="size">
-            {SIZES.map((s) => <Chip key={s} active={spec.size === s} onClick={() => patch({ size: s }, true)}>{s}px</Chip>)}
+            {info.sizes.map((s) => <Chip key={s} active={spec.size === s} onClick={() => patch({ size: s }, true)}>{s}px</Chip>)}
           </div>
         </Section>
         <Section title="Camera view">
@@ -182,12 +205,28 @@ export function CreatePage({ q }: { q: URLSearchParams }) {
             {STYLES.map((s) => <Chip key={s.id} active={spec.style === s.id} onClick={() => patch({ style: s.id }, true)}>{s.label}</Chip>)}
           </div>
         </Section>
-        <Section title="Proportions">
-          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="proportions">
-            {PROPORTIONS.map((p) => <Chip key={p.id} active={spec.proportions === p.id} onClick={() => patch({ proportions: p.id })}>{p.label}</Chip>)}
-          </div>
-        </Section>
+        {(rigged || spec.kind === "monster") && (
+          <Section title="Proportions">
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="proportions">
+              {PROPORTIONS.map((p) => <Chip key={p.id} active={spec.proportions === p.id} onClick={() => patch({ proportions: p.id })}>{p.label}</Chip>)}
+            </div>
+          </Section>
+        )}
       </div>
+
+      <Section
+        title="Effects"
+        hint={rigged ? "Optional runtime effects (Phaser 4 filters/tweens) — e.g. hit flash when damaged." : "Runtime Phaser 4 filters/tweens — the sprite stays clean; change these any time without regenerating."}
+      >
+        <div className="flex gap-4 items-start">
+          <div className="flex-1"><EffectsPicker effects={effects} color={color} onChange={(e, c) => patch({ effects: e, effectColor: c }, true)} /></div>
+          <div className="size-24 shrink-0 rounded-lg border border-border bg-[conic-gradient(#1f1e26_25%,#26252e_0_50%,#1f1e26_0_75%,#26252e_0)] bg-[length:12px_12px] overflow-hidden" aria-label="effects preview">
+            <EffectPreview effects={effects} color={color}>
+              {(() => { const Icon = KIND_ICONS[spec.kind]; return <Icon className="size-10 text-foreground" />; })()}
+            </EffectPreview>
+          </div>
+        </div>
+      </Section>
 
       <div className="rounded-lg border border-border">
         <button type="button" onClick={() => setShowAdvanced((v) => !v)} aria-expanded={showAdvanced} className="w-full flex items-center justify-between px-3 py-2 text-sm cursor-pointer">

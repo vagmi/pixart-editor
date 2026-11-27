@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   readLayerBytes, readProject, saveDoc, saveLayerPng, generateImage,
-  workspace, character, readCharacterFile, enhance, createCharacter, addCandidate, pick, exportOut,
+  workspace, character, readCharacterFile, enhance, createCharacter, addCandidate, pick, exportOut, updateEffects, sequence,
 } from "./server/handlers.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -86,6 +86,12 @@ function studioApi(): { name: string; configureServer: (server: { middlewares: {
           } else if (req.method === "POST" && url.pathname === "/api/pick") {
             const body = JSON.parse(await readBody(req)) as { dir: string; index: number };
             ok(res, pick(body.dir, body.index));
+          } else if (req.method === "POST" && url.pathname === "/api/sequence") {
+            const body = JSON.parse(await readBody(req)) as { dir: string; template?: string; frames?: string[]; fps?: number };
+            ok(res, await sequence(body.dir, { template: body.template, frames: body.frames, fps: body.fps }));
+          } else if (req.method === "POST" && url.pathname === "/api/effects") {
+            const body = JSON.parse(await readBody(req)) as { dir: string; effects: string[]; color?: string };
+            ok(res, updateEffects(body.dir, body.effects, body.color));
           } else if (req.method === "POST" && url.pathname === "/api/export") {
             const body = JSON.parse(await readBody(req)) as { dir: string };
             ok(res, exportOut(body.dir));
