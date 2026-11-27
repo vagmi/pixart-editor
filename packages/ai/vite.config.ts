@@ -10,6 +10,7 @@ export default defineConfig({
       entry: {
         index: resolve(dir, "src/index.ts"),
         node: resolve(dir, "src/node.ts"),
+        workspace: resolve(dir, "src/workspace.ts"),
       },
       formats: ["es"],
     },

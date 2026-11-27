@@ -20,6 +20,15 @@ describe("downscaleArea", () => {
 });
 
 describe("extractPalette", () => {
+  it("spends slots on distinct colors, not shades of the biggest area", () => {
+    // 900 px of slightly varying pink + 4 px of cyan eyes.
+    const px: number[] = [];
+    for (let i = 0; i < 900; i++) px.push(240 + (i % 4), 175 + (i % 5), 180 + (i % 3), 255);
+    for (let i = 0; i < 4; i++) px.push(40, 220, 230, 255);
+    const pal = extractPalette(new Uint8ClampedArray(px), 4);
+    expect(pal.some(([r, g, b]) => r < 80 && g > 200 && b > 200)).toBe(true);
+  });
+
   it("returns most frequent colors first", () => {
     const rgba = new Uint8ClampedArray([255, 0, 0, 255, 255, 0, 0, 255, 0, 255, 0, 255]);
     const pal = extractPalette(rgba, 4);
@@ -32,6 +41,23 @@ describe("cleanupIsolated", () => {
   it("removes a lone pixel", () => {
     const idx = new Uint8Array([1, 1, 1, 1, 2, 1, 1, 1, 1]);
     expect([...cleanupIsolated(idx, 3, 3)]).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1]);
+  });
+
+  it("never erodes a thin limb into transparency", () => {
+    // 1px-wide column of alternating shades between transparent (0).
+    const W = 3, H = 5;
+    const idx = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) idx[y * W + 1] = y % 2 ? 2 : 3;
+    const out = cleanupIsolated(idx, W, H, 0);
+    for (let y = 0; y < H; y++) expect(out[y * W + 1]).not.toBe(0);
+  });
+
+  it("does not punch holes or fill gaps", () => {
+    // Lone transparent pixel inside opaque stays a hole; lone opaque in clear stays.
+    const hole = new Uint8Array([1, 1, 1, 1, 0, 1, 1, 1, 1]);
+    expect(cleanupIsolated(hole, 3, 3, 0)[4]).toBe(0);
+    const speck = new Uint8Array([0, 0, 0, 0, 5, 0, 0, 0, 0]);
+    expect(cleanupIsolated(speck, 3, 3, 0)[4]).toBe(5);
   });
 
   it("keeps clusters", () => {
@@ -98,6 +124,25 @@ describe("addOutline", () => {
 });
 
 describe("keyOutBackground", () => {
+  it("survives a dark frame drawn around the render", () => {
+    // 50x50 magenta, 2px black frame, blue subject in the middle.
+    const W = 50;
+    const src = new Uint8ClampedArray(W * W * 4);
+    for (let y = 0; y < W; y++) {
+      for (let x = 0; x < W; x++) {
+        const frame = x < 2 || y < 2 || x >= W - 2 || y >= W - 2;
+        const subject = x >= 20 && x < 30 && y >= 15 && y < 40;
+        src.set(frame ? [10, 10, 10, 255] : subject ? [30, 30, 220, 255] : [214, 48, 122, 255], (y * W + x) * 4);
+      }
+    }
+    const out = keyOutBackground(src, W, W);
+    const a = (x: number, y: number): number => out[(y * W + x) * 4 + 3]!;
+    expect(a(0, 0)).toBe(0); // frame gone
+    expect(a(1, 25)).toBe(0);
+    expect(a(10, 10)).toBe(0); // backdrop gone
+    expect(a(25, 25)).toBe(255); // subject kept
+  });
+
   it("keys the corner color transparent, spares the subject", () => {
     // Red backdrop, blue 2x2 subject center.
     const src = new Uint8ClampedArray(4 * 4 * 4);

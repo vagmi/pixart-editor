@@ -6,7 +6,8 @@ library — no hosted pixart service, no uploads.
 
 ## When to use
 
-New character, prop, tile, or VFX frame from a text prompt.
+Props, tiles, VFX frames from a text prompt. **Characters and creatures:
+use `create-character` instead** (no prompt writing, auto-rig + walk).
 
 ## Inputs
 

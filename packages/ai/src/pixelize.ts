@@ -79,24 +79,69 @@ export function downscaleArea(src: Uint8ClampedArray, srcW: number, srcH: number
   return out;
 }
 
-/** Zero out pixels near the corner-average color (model backdrops).
- * Models render on solid backdrops; the corner average estimates it and any
- * pixel within `tolerance` (Euclidean RGB) is keyed transparent. Returns a
- * new buffer. Port of the example gait pipeline's keyBackground. */
+/** Backdrop estimate: the most common color (5-bit bins, then the exact
+ * mean of that bin) in an outer band. Corners alone are fooled by the thin
+ * dark frames image models like to draw around renders. */
+export function estimateBackdrop(src: Uint8ClampedArray, w: number, h: number): [number, number, number] {
+  const band = Math.max(1, Math.round(Math.min(w, h) * 0.12));
+  const bins = new Map<number, { n: number; r: number; g: number; b: number }>();
+  const visit = (x: number, y: number): void => {
+    const k = (y * w + x) * 4;
+    const r = src[k]!, g = src[k + 1]!, b = src[k + 2]!;
+    const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+    const e = bins.get(key) ?? { n: 0, r: 0, g: 0, b: 0 };
+    e.n++; e.r += r; e.g += g; e.b += b;
+    bins.set(key, e);
+  };
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (x < band || x >= w - band || y < band || y >= h - band) visit(x, y);
+    }
+  }
+  let best = { n: 0, r: 0, g: 0, b: 0 };
+  for (const e of bins.values()) if (e.n > best.n) best = e;
+  return [best.r / best.n, best.g / best.n, best.b / best.n];
+}
+
+/** Zero out the model backdrop. The backdrop color comes from
+ * estimateBackdrop(); any pixel within `tolerance` (Euclidean RGB) is keyed
+ * transparent. Then frame lines are stripped: walking inward from each edge
+ * (max 6% of the size), a row/column that is mostly non-backdrop is a drawn
+ * border, never the subject (prompts ask for a centered subject with margin).
+ * Returns a new buffer. */
 export function keyOutBackground(src: Uint8ClampedArray, w: number, h: number, tolerance = 60): Uint8ClampedArray {
   const out = new Uint8ClampedArray(src);
-  const corner = (x: number, y: number): number => (y * w + x) * 4;
-  const pts = [corner(0, 0), corner(w - 1, 0), corner(0, h - 1), corner(w - 1, h - 1)];
-  const seed = [0, 1, 2].map((c) => pts.reduce((a, k) => a + src[k + c]!, 0) / pts.length);
+  const seed = estimateBackdrop(src, w, h);
   const tol2 = tolerance * tolerance;
-  for (let i = 0; i < out.length; i += 4) {
-    const dr = out[i]! - seed[0]!;
-    const dg = out[i + 1]! - seed[1]!;
-    const db = out[i + 2]! - seed[2]!;
+  const isBg = new Uint8Array(w * h);
+  for (let i = 0, p = 0; i < out.length; i += 4, p++) {
+    const dr = out[i]! - seed[0];
+    const dg = out[i + 1]! - seed[1];
+    const db = out[i + 2]! - seed[2];
     if (dr * dr + dg * dg + db * db < tol2) {
+      isBg[p] = 1;
       out[i] = 0; out[i + 1] = 0; out[i + 2] = 0; out[i + 3] = 0;
     }
   }
+  const clear = (x: number, y: number): void => {
+    const k = (y * w + x) * 4;
+    out[k] = 0; out[k + 1] = 0; out[k + 2] = 0; out[k + 3] = 0;
+  };
+  const maxStrip = Math.max(1, Math.round(Math.min(w, h) * 0.06));
+  const rowFrame = (y: number): boolean => {
+    let n = 0;
+    for (let x = 0; x < w; x++) n += isBg[y * w + x]!;
+    return n < w * 0.5;
+  };
+  const colFrame = (x: number): boolean => {
+    let n = 0;
+    for (let y = 0; y < h; y++) n += isBg[y * w + x]!;
+    return n < h * 0.5;
+  };
+  for (let y = 0; y < maxStrip && rowFrame(y); y++) for (let x = 0; x < w; x++) clear(x, y);
+  for (let y = h - 1; y >= h - maxStrip && rowFrame(y); y--) for (let x = 0; x < w; x++) clear(x, y);
+  for (let x = 0; x < maxStrip && colFrame(x); x++) for (let y = 0; y < h; y++) clear(x, y);
+  for (let x = w - 1; x >= w - maxStrip && colFrame(x); x--) for (let y = 0; y < h; y++) clear(x, y);
   return out;
 }
 
@@ -104,26 +149,52 @@ function keyOf(r: number, g: number, b: number, a: number): number {
   return (((r * 256 + g) * 256 + b) * 256 + a) >>> 0;
 }
 
-/** Top-N most frequent exact colors, transparent-first stable. */
-export function extractPalette(rgba: Uint8ClampedArray, maxColors: number): RGBA[] {
-  const counts = new Map<number, { color: RGBA; n: number; first: number }>();
+/** Palette of up to `maxColors` *visibly distinct* colors, most frequent
+ * first. Pixels are binned (5 bits/channel, alpha < 128 = one transparent
+ * bin), then bins are accepted greedily by frequency only if they are at
+ * least `minDistance` (RGB) from every accepted color. Plain top-N exact
+ * colors spent every slot on near-identical shades of the largest area
+ * after a smooth downscale, so small features (eyes, crowns) vanished. */
+export function extractPalette(rgba: Uint8ClampedArray, maxColors: number, minDistance = 24): RGBA[] {
+  const TRANSPARENT = -1;
+  const bins = new Map<number, { r: number; g: number; b: number; n: number; first: number }>();
   for (let i = 0; i < rgba.length; i += 4) {
-    const r = rgba[i]!, g = rgba[i + 1]!, b = rgba[i + 2]!, a = rgba[i + 3]!;
-    const k = keyOf(r, g, b, a);
-    const e = counts.get(k);
-    if (e) e.n++;
-    else counts.set(k, { color: [r, g, b, a], n: 1, first: i });
+    const r = rgba[i]!, g = rgba[i + 1]!, b = rgba[i + 2]!;
+    const k = rgba[i + 3]! < 128 ? TRANSPARENT : ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+    const e = bins.get(k);
+    if (e) {
+      e.n++; e.r += r; e.g += g; e.b += b;
+    } else bins.set(k, { r, g, b, n: 1, first: i });
   }
-  return [...counts.values()]
-    .sort((p, q) => q.n - p.n || p.first - q.first)
-    .slice(0, Math.max(1, maxColors))
-    .map((e) => e.color);
+  const ranked = [...bins.entries()]
+    .map(([k, e]) => ({
+      transparent: k === TRANSPARENT,
+      color: (k === TRANSPARENT ? [0, 0, 0, 0] : [Math.round(e.r / e.n), Math.round(e.g / e.n), Math.round(e.b / e.n), 255]) as RGBA,
+      n: e.n, first: e.first,
+    }))
+    .sort((p, q) => q.n - p.n || p.first - q.first);
+  const limit = Math.max(1, maxColors);
+  const out: typeof ranked = [];
+  const far = (c: RGBA, min: number): boolean =>
+    out.every((o) => o.transparent || (o.color[0] - c[0]) ** 2 + (o.color[1] - c[1]) ** 2 + (o.color[2] - c[2]) ** 2 >= min * min);
+  // Pass 1 strict distinctness; pass 2 relaxes to fill leftover slots.
+  for (const min of [minDistance, minDistance / 3]) {
+    for (const e of ranked) {
+      if (out.length >= limit) break;
+      if (out.includes(e)) continue;
+      if (e.transparent || far(e.color, min)) out.push(e);
+    }
+  }
+  return out.sort((p, q) => q.n - p.n || p.first - q.first).map((e) => e.color);
 }
 
 /** Replace pixels that differ from all 4-neighbors with the top neighbor. */
-export function cleanupIsolated(indices: Uint8Array, w: number, h: number): Uint8Array {
+export function cleanupIsolated(indices: Uint8Array, w: number, h: number, transparent = -1): Uint8Array {
+  // Reads the input, writes a copy: no cascading erosion. A pixel is only an
+  // outlier when >= 2 neighbors agree on another color, and cleanup never
+  // changes the silhouette (opaque <-> transparent), so thin limbs survive.
   const out = new Uint8Array(indices);
-  const at = (x: number, y: number): number => out[y * w + x]!;
+  const at = (x: number, y: number): number => indices[y * w + x]!;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const v = at(x, y);
@@ -132,14 +203,17 @@ export function cleanupIsolated(indices: Uint8Array, w: number, h: number): Uint
       if (x < w - 1) nbs.push(at(x + 1, y));
       if (y > 0) nbs.push(at(x, y - 1));
       if (y < h - 1) nbs.push(at(x, y + 1));
-      if (nbs.length > 0 && nbs.every((n) => n !== v)) {
-        const freq = new Map<number, number>();
-        for (const n of nbs) freq.set(n, (freq.get(n) ?? 0) + 1);
-        let best = nbs[0]!;
-        let bestN = -1;
-        for (const [c, n] of freq) if (n > bestN) { best = c; bestN = n; }
-        out[y * w + x] = best;
+      if (nbs.length === 0 || nbs.some((n) => n === v)) continue;
+      const vClear = v === transparent;
+      const freq = new Map<number, number>();
+      for (const n of nbs) {
+        if ((n === transparent) !== vClear) continue; // keep the silhouette
+        freq.set(n, (freq.get(n) ?? 0) + 1);
       }
+      let best = -1;
+      let bestN = 1;
+      for (const [c, n] of freq) if (n > bestN) { best = c; bestN = n; }
+      if (best !== -1) out[y * w + x] = best;
     }
   }
   return out;
@@ -190,7 +264,8 @@ export function pixelize(src: Uint8ClampedArray, srcW: number, srcH: number, opt
   }
   const cleanup = opts.cleanup ?? mode === "clean";
   let finalPalette = pal.colors();
-  let finalIndices = cleanup ? cleanupIsolated(indices, outW, outH) : indices;
+  const clearIdx = finalPalette.findIndex((c) => (c[3] ?? 255) < 128);
+  let finalIndices = cleanup ? cleanupIsolated(indices, outW, outH, clearIdx) : indices;
   if (mode === "clean") {
     // Snap alpha to binary (transparent or opaque) and compact the palette.
     // Downscaling leaves semi-transparent edge pixels on assorted indices;

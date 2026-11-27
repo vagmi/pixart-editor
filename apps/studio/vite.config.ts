@@ -4,7 +4,10 @@ import tailwindcss from "@tailwindcss/vite";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { readLayerBytes, readProject, saveDoc, saveLayerPng, generateImage } from "./server/handlers.mjs";
+import {
+  readLayerBytes, readProject, saveDoc, saveLayerPng, generateImage,
+  workspace, character, readCharacterFile, enhance, createCharacter, addCandidate, pick, exportOut,
+} from "./server/handlers.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(root, "..", "..");
@@ -63,6 +66,29 @@ function studioApi(): { name: string; configureServer: (server: { middlewares: {
           } else if (req.method === "POST" && url.pathname === "/api/generate") {
             const body = JSON.parse(await readBody(req)) as { prompt: string; model?: string };
             ok(res, await generateImage({ prompt: body.prompt, model: body.model }));
+          } else if (req.method === "GET" && url.pathname === "/api/workspace") {
+            ok(res, workspace(url.searchParams.get("ws") ?? ""));
+          } else if (req.method === "GET" && url.pathname === "/api/character") {
+            ok(res, character(url.searchParams.get("dir") ?? ""));
+          } else if (req.method === "GET" && url.pathname === "/api/file") {
+            const f = readCharacterFile(url.searchParams.get("dir") ?? "", url.searchParams.get("file") ?? "");
+            res.setHeader("cache-control", "no-store");
+            send(res, 200, f.bytes, f.type);
+          } else if (req.method === "POST" && url.pathname === "/api/enhance") {
+            const body = JSON.parse(await readBody(req)) as { spec: unknown };
+            ok(res, await enhance(body.spec));
+          } else if (req.method === "POST" && url.pathname === "/api/create") {
+            const body = JSON.parse(await readBody(req)) as { ws: string; spec: unknown; name?: string; model?: string };
+            ok(res, createCharacter(body.ws, body.spec, body.name, body.model));
+          } else if (req.method === "POST" && url.pathname === "/api/candidate") {
+            const body = JSON.parse(await readBody(req)) as { dir: string };
+            ok(res, await addCandidate(body.dir));
+          } else if (req.method === "POST" && url.pathname === "/api/pick") {
+            const body = JSON.parse(await readBody(req)) as { dir: string; index: number };
+            ok(res, pick(body.dir, body.index));
+          } else if (req.method === "POST" && url.pathname === "/api/export") {
+            const body = JSON.parse(await readBody(req)) as { dir: string };
+            ok(res, exportOut(body.dir));
           } else {
             next();
           }

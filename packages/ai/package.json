@@ -12,6 +12,10 @@
     "./node": {
       "types": "./dist/node.d.ts",
       "default": "./dist/node.js"
+    },
+    "./workspace": {
+      "types": "./dist/workspace.d.ts",
+      "default": "./dist/workspace.js"
     }
   },
   "scripts": {
@@ -20,6 +24,7 @@
   "dependencies": {
     "@pixart/core": "*",
     "@pixart/io": "*",
-    "@pixart/rig": "*"
+    "@pixart/rig": "*",
+    "@pixart/export": "*"
   }
 }

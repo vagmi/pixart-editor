@@ -159,7 +159,8 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       setDoc(nextDoc);
       setLayers(nextLayers);
       setPalette(pal);
-      setSelectedLayer(nextLayers[0]?.name ?? null);
+      // Default to the visible main layer, not a leg hidden behind it.
+      setSelectedLayer((nextLayers.find((l) => l.name === "body") ?? nextLayers[nextLayers.length - 1])?.name ?? null);
       setSelectedColor(pal.length > 1 ? 1 : 0);
       setRig(nextDoc.rig);
       setPose({});

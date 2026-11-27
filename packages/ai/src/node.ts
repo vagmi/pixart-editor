@@ -6,6 +6,7 @@
 // GEMINI_ENDPOINT.
 import { decodePNGNode } from "@pixart/io/node";
 import type { GeneratedImage, GenerateRequest, ImageProvider } from "./pixelize.js";
+import { buildEnhanceRequest, cleanDescription, validateSpec, type CharacterSpec } from "./character.js";
 
 const MODEL_IDS: Record<string, string> = {
   "nano-banana": "gemini-2.5-flash-image",
@@ -77,4 +78,45 @@ export function makeNanoBananaProvider(opts: NanoBananaOptions = {}): ImageProvi
       return { width, height, rgba };
     },
   };
+}
+
+/** Default text model for prompt enhancement (override: GEMINI_TEXT_MODEL). */
+export const DEFAULT_TEXT_MODEL = "gemini-3.5-flash-lite";
+
+export interface EnhanceOptions {
+  apiKey?: string;
+  model?: string;
+  /** Full endpoint override (tests / proxies). */
+  endpoint?: string;
+  fetchFn?: typeof fetch;
+}
+
+/**
+ * Enrich a spec's appearance with a fast text model. Returns a new spec
+ * with `description` set; view/legs/backdrop stay pipeline-owned. Throws
+ * with Fix: on failure — callers treat that as non-fatal and keep the spec.
+ */
+export async function enhanceSpec(raw: Partial<CharacterSpec>, opts: EnhanceOptions = {}): Promise<CharacterSpec> {
+  const spec = validateSpec({ ...raw, description: undefined });
+  const apiKey = opts.apiKey ?? process.env["GEMINI_API_KEY"];
+  if (!apiKey) throw new Error(`missing API key. Fix: set GEMINI_API_KEY (or skip enhancement).`);
+  const model = opts.model ?? process.env["GEMINI_TEXT_MODEL"] ?? DEFAULT_TEXT_MODEL;
+  const endpoint = opts.endpoint ?? `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const { system, user } = buildEnhanceRequest(spec);
+  const res = await (opts.fetchFn ?? fetch)(endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: "user", parts: [{ text: user }] }],
+      generationConfig: { temperature: 0.8, maxOutputTokens: 160 },
+    }),
+  });
+  if (!res.ok) throw new Error(`enhance ${res.status} (${model}). Fix: check key/quota or set GEMINI_TEXT_MODEL.`);
+  const body = (await res.json()) as GenerateContentResponse;
+  if (body.error) throw new Error(`enhance error: ${body.error.message ?? "unknown"}. Fix: retry or skip enhancement.`);
+  const text = (body.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join(" ");
+  const description = cleanDescription(text);
+  if (description.length < 8) throw new Error(`enhance returned nothing usable. Fix: retry or skip enhancement.`);
+  return { ...spec, description };
 }

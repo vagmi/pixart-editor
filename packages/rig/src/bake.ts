@@ -4,6 +4,7 @@
 import type { LayerStack, PixelBuffer } from "@pixart/core";
 import { makePixelBuffer } from "@pixart/core";
 import type { BoneDef, Pose, Vec } from "./rig.js";
+import type { Clip } from "./anim.js";
 import { forwardKinematics } from "./rig.js";
 
 export interface SkinBinding {
@@ -60,4 +61,33 @@ export function bakePose(
     }
   }
   return out;
+}
+
+/** Integer whole-buffer translation; pixels shifted off-canvas are dropped. */
+export function translateBuffer(src: PixelBuffer, dx: number, dy: number): PixelBuffer {
+  const ix = Math.round(dx);
+  const iy = Math.round(dy);
+  if (ix === 0 && iy === 0) return src;
+  const out = makePixelBuffer(src.width, src.height, 0);
+  out.blit(src, ix, iy);
+  return out;
+}
+
+/**
+ * Bake every frame of a clip, applying `clip.offsets[i]` as a post-bake
+ * translation. (Passing a per-frame `origin` to bakePose does NOT move the
+ * sprite: rest and posed FK share the origin, so it cancels out.)
+ */
+export function bakeClipFrames(
+  stack: LayerStack,
+  bones: BoneDef[],
+  bindings: SkinBinding[],
+  clip: Clip,
+  origin: Vec = { x: 0, y: 0 },
+): PixelBuffer[] {
+  return clip.frames.map((pose, i) => {
+    const flat = bakePose(stack, bones, {}, pose, bindings, origin);
+    const o = clip.offsets?.[i];
+    return o ? translateBuffer(flat, o.x, o.y) : flat;
+  });
 }

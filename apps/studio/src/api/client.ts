@@ -94,3 +94,57 @@ export function b64ToBytes(b64: string): Uint8Array {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
+
+// --- Workspace API (gallery / create / candidates / character) -----------
+import type { CharacterSpec } from "@pixart/ai";
+
+export interface CharacterSummary {
+  slug: string;
+  dir: string;
+  name: string;
+  description: string;
+  kind: "humanoid" | "quadruped" | null;
+  width: number | null;
+  height: number | null;
+  anims: string[];
+  candidates: number;
+  picked: number | null;
+  preview: string | null;
+  updatedAt: number;
+}
+
+export interface CharacterMeta {
+  name: string;
+  spec: CharacterSpec;
+  prompt: string;
+  model?: string;
+  candidates: string[];
+  picked: number | null;
+  warnings?: string[];
+}
+
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return (await parse(res)) as unknown as T;
+}
+
+export async function getWorkspace(ws: string): Promise<{ ws: string; characters: CharacterSummary[] }> {
+  return (await parse(await fetch(`/api/workspace?ws=${encodeURIComponent(ws)}`))) as unknown as { ws: string; characters: CharacterSummary[] };
+}
+
+export async function getCharacter(dir: string): Promise<{ dir: string; meta: CharacterMeta | null; doc: PixartDoc | null; outFiles: string[] }> {
+  return (await parse(await fetch(`/api/character?dir=${encodeURIComponent(dir)}`))) as unknown as { dir: string; meta: CharacterMeta | null; doc: PixartDoc | null; outFiles: string[] };
+}
+
+/** URL for an image inside a character dir; `v` busts the browser cache. */
+export function fileUrl(dir: string, file: string, v: number | string = ""): string {
+  return `/api/file?dir=${encodeURIComponent(dir)}&file=${encodeURIComponent(file)}${v === "" ? "" : `&v=${v}`}`;
+}
+
+export const enhanceSpecApi = (spec: Partial<CharacterSpec>): Promise<{ spec: CharacterSpec }> => post("/api/enhance", { spec });
+export const createCharacterApi = (ws: string, spec: CharacterSpec, name?: string, model?: string): Promise<{ slug: string; dir: string; prompt: string }> =>
+  post("/api/create", { ws, spec, name, model });
+export const addCandidateApi = (dir: string): Promise<{ file: string }> => post("/api/candidate", { dir });
+export const pickApi = (dir: string, index: number): Promise<{ layers: string[]; anims: string[]; warnings: string[]; exported: string[] }> =>
+  post("/api/pick", { dir, index });
+export const exportApi = (dir: string): Promise<{ exported: string[] }> => post("/api/export", { dir });

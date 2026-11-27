@@ -15,3 +15,12 @@ export function generateImage(
   req: { prompt: string; model?: string },
   opts?: { fetchFn?: typeof fetch; apiKey?: string; endpoint?: string },
 ): Promise<{ pngB64: string; width: number; height: number }>;
+export function resolveWorkspace(raw?: string): string;
+export function workspace(rawWs?: string): { ws: string; characters: unknown[] };
+export function character(rawDir: string): { dir: string; meta: unknown; doc: unknown; outFiles: string[] };
+export function readCharacterFile(rawDir: string, rawFile: string): { bytes: Uint8Array; type: string };
+export function enhance(spec: unknown): Promise<{ spec: unknown }>;
+export function createCharacter(ws: string, spec: unknown, name?: string, model?: string): { slug: string; dir: string; prompt: string; spec: unknown };
+export function addCandidate(dir: string): Promise<{ file: string }>;
+export function pick(dir: string, index: number): { layers: string[]; anims: string[]; warnings: string[]; exported: string[] };
+export function exportOut(dir: string): { exported: string[] };

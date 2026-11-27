@@ -84,6 +84,10 @@ export function findLegs(indices: Uint8Array, W: number, H: number): { ySplit: n
         const [s, e] = over[0]!;
         next.push({ rows: [...leg.rows, { y, s, e }], fat: leg.fat || e - s + 1 > MAXW });
       } else {
+        // Keep the parent as a candidate too: when paws touch and separate
+        // again near the ground, the parent IS the leg and the forks are
+        // stubs (filtered by mass). A belly parent fails the filters.
+        finished.push(leg);
         for (const [s, e] of over) next.push({ rows: [{ y, s, e }], fat: e - s + 1 > MAXW });
       }
     }
@@ -94,13 +98,38 @@ export function findLegs(indices: Uint8Array, W: number, H: number): { ySplit: n
   // Pivot overlap: a few rows above each leg's top (belly fur, hidden behind
   // the body at rest) so rotation never samples outside coverage.
   const y0 = Math.max(0, ySplit - Math.round(H * 0.02));
+  // Ground = the sprite's own lowest row (models leave varying margins).
+  let bottom = 0;
+  for (let y = H - 1; y >= 0; y--) {
+    if (rowRuns(indices, W, y).length > 0) {
+      bottom = y;
+      break;
+    }
+  }
+  const groundY = bottom - Math.max(2, Math.round(H * 0.03));
+  // A leg track can start on over-wide belly/chest rows at the split line:
+  // trim those leading rows (they stay on the body) instead of discarding
+  // the whole leg. Tracks that are wide all the way down are chest slabs.
+  const medianWidth = (l: Active): number => {
+    const ws = l.rows.map((r) => r.e - r.s + 1).sort((a, b) => a - b);
+    return ws[Math.floor(ws.length / 2)]!;
+  };
+  // An overlapping near+far pair is legitimately ~25% of the canvas wide.
+  const PAIRW = W * 0.25;
+  const trimmed: Active[] = finished
+    .map((l) => {
+      let i = 0;
+      while (i < l.rows.length && l.rows[i]!.e - l.rows[i]!.s + 1 > PAIRW) i++;
+      return { ...l, rows: l.rows.slice(i) };
+    })
+    .filter((l) => l.rows.length > 0);
   return {
     ySplit,
-    legs: finished
+    legs: trimmed
       .filter((l) => {
         const lastY = l.rows[l.rows.length - 1]!.y;
         const n = l.rows.reduce((a, r) => a + (r.e - r.s + 1), 0);
-        return !l.fat && lastY >= H * 0.78 && n > W * H * 0.002;
+        return medianWidth(l) <= PAIRW && lastY >= groundY && n > W * H * 0.002;
       })
       .map((l) => {
         const top = l.rows[0]!;
@@ -298,6 +327,178 @@ export function splitQuadruped(
       { layer: "legR_near", bone: "legR" },
       { layer: "legF_far", bone: "legF" },
       { layer: "legF_near", bone: "legF" },
+    ],
+  };
+}
+
+export interface BipedSplit {
+  /** Leg masks (1 = member): `leg_far` composites behind `body`, `leg_near`
+   * in front. */
+  layers: { name: string; mask: Uint8Array }[];
+  /** Pixels to clear from the full sprite to form `body` (leg pixels
+   * strictly below the crotch, where legs are separated by background — no
+   * seam slit can open there). */
+  punch: Uint8Array;
+  bones: BoneDef[];
+  bindings: SkinBinding[];
+  /** First row where the legs are separate. */
+  ySplit: number;
+  facesRight: boolean;
+}
+
+interface UpTrack {
+  /** Bottom-up rows. */
+  rows: RunRow[];
+  mergedAt: number | null;
+  mergeRun: string | null;
+}
+
+/**
+ * Legs of a side-view biped, traced from the ground upward: seed runs on the
+ * lowest row band that holds >= 2 runs, follow each up through overlapping
+ * runs until two tracks land on the same run (crotch). Arms hanging beside
+ * the torso never connect to the ground tracks, so they are ignored.
+ */
+export function findBipedLegs(indices: Uint8Array, W: number, H: number): { ySplit: number; legs: LegTrack[] } {
+  let bottom = -1;
+  let top = -1;
+  for (let y = 0; y < H; y++) {
+    if (rowRuns(indices, W, y).length > 0) {
+      if (top === -1) top = y;
+      bottom = y;
+    }
+  }
+  if (bottom === -1) throw new Error(`empty sprite. Fix: regenerate — nothing survived background key-out.`);
+  const bboxH = bottom - top + 1;
+  let seedY = -1;
+  for (let y = bottom; y >= bottom - Math.max(2, Math.round(bboxH * 0.3)) && y >= top; y--) {
+    if (rowRuns(indices, W, y).length >= 2) {
+      seedY = y;
+      break;
+    }
+  }
+  if (seedY === -1) throw new Error(`legs touch or overlap near the ground. Fix: choose a walking pose with a visible gap between the legs.`);
+
+  const tracks: UpTrack[] = rowRuns(indices, W, seedY).map(([s, e]) => ({ rows: [{ y: seedY, s, e }], mergedAt: null, mergeRun: null }));
+  // Extend seeds downward to the ground first (feet may be a row or two
+  // lower than the seed row on one side).
+  for (const t of tracks) {
+    for (let y = seedY + 1; y <= bottom; y++) {
+      const last = t.rows[0]!;
+      const over = rowRuns(indices, W, y).filter(([s, e]) => s <= last.e && e >= last.s);
+      if (over.length !== 1) break;
+      t.rows.unshift({ y, s: over[0]![0], e: over[0]![1] });
+    }
+  }
+  // rows are bottom-up (descending y); the last row is the current top.
+
+  for (let y = seedY - 1; y >= top; y--) {
+    const runs = rowRuns(indices, W, y);
+    const live = tracks.filter((t) => t.mergedAt === null && t.rows[t.rows.length - 1]!.y === y + 1);
+    if (live.length === 0) break;
+    const claims = new Map<string, UpTrack[]>();
+    const step = new Map<UpTrack, [number, number]>();
+    for (const t of live) {
+      const last = t.rows[t.rows.length - 1]!;
+      const over = runs.filter(([s, e]) => s <= last.e && e >= last.s);
+      if (over.length === 0) continue; // track ends (e.g. a weapon tip)
+      // Widest overlapping run = the body continuation.
+      const run = over.reduce((a, b) => (b[1] - b[0] > a[1] - a[0] ? b : a));
+      const key = `${run[0]}:${run[1]}`;
+      claims.set(key, [...(claims.get(key) ?? []), t]);
+      step.set(t, run);
+    }
+    for (const [key, ts] of claims) {
+      if (ts.length >= 2) {
+        for (const t of ts) {
+          t.mergedAt = y;
+          t.mergeRun = key;
+        }
+      } else {
+        const t = ts[0]!;
+        const [s, e] = step.get(t)!;
+        t.rows.push({ y, s, e });
+      }
+    }
+    if (tracks.some((t) => t.mergedAt !== null)) break;
+  }
+
+  const merged = tracks.filter((t) => t.mergedAt !== null);
+  if (merged.length < 2) throw new Error(`could not find two legs joining at the hips. Fix: regenerate with legs clearly apart (walking pose).`);
+  // Keep the merge group with the most leg pixels, then its two heaviest.
+  const groups = new Map<string, UpTrack[]>();
+  for (const t of merged) groups.set(t.mergeRun!, [...(groups.get(t.mergeRun!) ?? []), t]);
+  const mass = (t: UpTrack): number => t.rows.reduce((a, r) => a + (r.e - r.s + 1), 0);
+  const best = [...groups.values()].sort((a, b) => b.reduce((n, t) => n + mass(t), 0) - a.reduce((n, t) => n + mass(t), 0))[0]!;
+  const two = [...best].sort((a, b) => mass(b) - mass(a)).slice(0, 2);
+  const crotch = two[0]!.mergedAt!;
+  const ySplit = crotch + 1;
+  const overlap = Math.max(1, Math.round(bboxH * 0.04));
+  const [ms, me] = two[0]!.mergeRun!.split(":").map(Number) as [number, number];
+
+  const legs: LegTrack[] = two.map((t) => {
+    const down = [...t.rows].sort((a, b) => a.y - b.y);
+    const topRun = down[0]!;
+    // Pivot overlap: a few hip rows above the split, clipped to the merged
+    // run so the rotating leg never samples outside coverage.
+    for (let y = ySplit - 1; y >= Math.max(top, ySplit - overlap); y--) {
+      down.unshift({ y, s: Math.max(ms, topRun.s - 1), e: Math.min(me, topRun.e + 1) });
+    }
+    const xs = down.flatMap((r) => [r.s, r.e]);
+    return { rows: down, minY: down[0]!.y, maxY: down[down.length - 1]!.y, minX: Math.min(...xs), maxX: Math.max(...xs), cx: (topRun.s + topRun.e) / 2 };
+  });
+  return { ySplit, legs };
+}
+
+/**
+ * Full biped split: two legs (far = darker, behind body; near in front),
+ * torso root + one hip pivot per leg. Arms stay on the body layer (v1).
+ */
+export function splitBiped(
+  indices: Uint8Array,
+  W: number,
+  H: number,
+  lum: LuminanceAt,
+  origin: Vec = { x: 0, y: 0 },
+): BipedSplit {
+  if (indices.length !== W * H) throw new Error(`indices size mismatch. Fix: pass W*H indices.`);
+  const { ySplit, legs } = findBipedLegs(indices, W, H);
+  const facesRight = detectFacingRight(indices, W, H);
+  const [far, near] = [...legs].sort((a, b) => meanLum(a, lum) - meanLum(b, lum)) as [LegTrack, LegTrack];
+  const maskOf = (leg: LegTrack): Uint8Array => {
+    const m = new Uint8Array(W * H);
+    for (const r of leg.rows) for (let x = r.s; x <= r.e; x++) if (indices[r.y * W + x] !== 0) m[r.y * W + x] = 1;
+    return m;
+  };
+  const farMask = maskOf(far);
+  const nearMask = maskOf(near);
+  const punch = new Uint8Array(W * H);
+  for (let i = ySplit * W; i < W * H; i++) if (farMask[i] || nearMask[i]) punch[i] = 1;
+
+  const hipOf = (leg: LegTrack): Vec => {
+    const r = leg.rows.find((row) => row.y >= ySplit) ?? leg.rows[0]!;
+    return { x: Math.floor((r.s + r.e) / 2), y: Math.max(0, ySplit - 1) };
+  };
+  const hipFar = hipOf(far);
+  const hipNear = hipOf(near);
+  const pelvis: Vec = { x: Math.floor((hipFar.x + hipNear.x) / 2), y: hipFar.y };
+  const bones: BoneDef[] = [
+    { id: "torso", parent: null, restAngle: 0, length: 0, offset: { x: pelvis.x - origin.x, y: pelvis.y - origin.y }, minAngle: -0.15, maxAngle: 0.15 },
+    { id: "legFar", parent: "torso", restAngle: 0, length: 0, offset: { x: hipFar.x - pelvis.x, y: hipFar.y - pelvis.y }, minAngle: -0.6, maxAngle: 0.6 },
+    { id: "legNear", parent: "torso", restAngle: 0, length: 0, offset: { x: hipNear.x - pelvis.x, y: hipNear.y - pelvis.y }, minAngle: -0.6, maxAngle: 0.6 },
+  ];
+  return {
+    ySplit,
+    facesRight,
+    layers: [
+      { name: "leg_far", mask: farMask },
+      { name: "leg_near", mask: nearMask },
+    ],
+    punch,
+    bones,
+    bindings: [
+      { layer: "leg_far", bone: "legFar" },
+      { layer: "leg_near", bone: "legNear" },
     ],
   };
 }

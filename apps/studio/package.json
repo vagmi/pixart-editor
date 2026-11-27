@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@pixart/ai": "*",
     "@pixart/core": "*",
     "@pixart/io": "*",
     "@pixart/rig": "*",

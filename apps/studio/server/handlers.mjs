@@ -149,3 +149,84 @@ export async function generateImage({ prompt, model = "nano-banana" }, opts = {}
   }
   return { pngB64: bytes.toString("base64"), width: png.width, height: png.height };
 }
+
+// --- Workspace (gallery → create → candidates → pick) ----------------------
+// Same tree as `pixart create/pick/export` (shared @pixart/ai/workspace).
+import {
+  exportCharacter, generateCandidates, listCharacters, pickCandidate, readMeta, saveCandidates, startCharacter,
+} from "@pixart/ai/workspace";
+import { enhanceSpec, makeNanoBananaProvider } from "@pixart/ai/node";
+
+export function resolveWorkspace(raw) {
+  const ws = resolve(normalize(raw || process.env["PIXART_WORKSPACE"] || "assets"));
+  mkdirSync(ws, { recursive: true });
+  return ws;
+}
+
+export function workspace(rawWs) {
+  const ws = resolveWorkspace(rawWs);
+  return { ws, characters: listCharacters(ws) };
+}
+
+export function character(rawDir) {
+  const dir = resolveSpriteDir(rawDir);
+  const meta = readMeta(dir);
+  let doc = null;
+  try {
+    doc = existsSync(join(dir, "sprite.pixart.json")) ? JSON.parse(readFileSync(join(dir, "sprite.pixart.json"), "utf8")) : null;
+  } catch {
+    doc = null;
+  }
+  const outFiles = existsSync(join(dir, "out")) ? readdirSync(join(dir, "out")).sort() : [];
+  return { dir, meta, doc, outFiles };
+}
+
+const FILE_TYPES = { ".png": "image/png", ".gif": "image/gif", ".json": "application/json" };
+
+/** Read-only file access inside a character dir: layers/, candidates/, out/. */
+export function readCharacterFile(rawDir, rawFile) {
+  const dir = resolveSpriteDir(rawDir);
+  const ext = (rawFile ?? "").slice((rawFile ?? "").lastIndexOf("."));
+  const type = FILE_TYPES[ext];
+  if (!type) fail(`unsupported file: ${rawFile}. Fix: request a .png, .gif or .json.`);
+  const p = confine(dir, rawFile);
+  if (!["layers", "candidates", "out"].some((d) => p.startsWith(join(dir, d) + sep))) {
+    fail(`not a character file: ${rawFile}. Fix: request layers/, candidates/ or out/ files.`);
+  }
+  try {
+    return { bytes: new Uint8Array(readFileSync(p)), type };
+  } catch {
+    fail(`missing ${rawFile}. Fix: re-run export or pick a candidate.`);
+  }
+}
+
+export async function enhance(rawSpec) {
+  return { spec: await enhanceSpec(rawSpec) };
+}
+
+export function createCharacter(rawWs, spec, name, model) {
+  const ws = resolveWorkspace(rawWs);
+  const { slug, dir, meta } = startCharacter(ws, spec, { name, model });
+  return { slug, dir, prompt: meta.prompt, spec: meta.spec };
+}
+
+/** Generate ONE candidate and append it. The studio fires N of these in
+ * parallel so tiles fill in as each finishes. */
+export async function addCandidate(rawDir) {
+  const dir = resolveSpriteDir(rawDir);
+  const meta = readMeta(dir);
+  if (!meta) fail(`no character.json in ${dir}. Fix: create the character first.`);
+  const { images } = await generateCandidates(makeNanoBananaProvider({ model: meta.model ?? "nano-banana" }), meta.spec, 1);
+  const [file] = saveCandidates(dir, images);
+  return { file };
+}
+
+export function pick(rawDir, index) {
+  const dir = resolveSpriteDir(rawDir);
+  const { built, exported } = pickCandidate(dir, Number(index));
+  return { layers: built.layers.map((l) => l.name), anims: Object.keys(built.anims), warnings: built.warnings, exported };
+}
+
+export function exportOut(rawDir) {
+  return { exported: exportCharacter(resolveSpriteDir(rawDir)) };
+}

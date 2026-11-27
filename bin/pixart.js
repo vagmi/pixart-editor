@@ -12,8 +12,22 @@ function out(obj, text) {
 
 function help() {
   out(
-    { ok: true, commands: ["init", "check", "studio", "version"] },
-    `pixart — local pixel-art toolkit\n\n  node bin/pixart.js init <dir>     scaffold a project tree\n  node bin/pixart.js check [--json]  validate the project tree\n  node bin/pixart.js studio <sprite-dir> [--port N]  open the local studio\n  node bin/pixart.js --help           this help\n`,
+    { ok: true, commands: ["create", "pick", "export", "init", "check", "studio", "version"] },
+    `pixart — local pixel-art toolkit
+
+  create <workspace> --kind humanoid|quadruped --subject <preset|text>
+         [--details "red cape"] [--size 64] [--style chunky16|nes8|gba|hd]
+         [--proportions default|chibi|heroic] [--name N] [-n 4] [--pick I]
+         [--spec spec.json] [--prompt "override"] [--model nano-banana]
+         [--no-enhance]            generate candidates (no prompt writing needed;
+                                   appearance is enriched by gemini-3.5-flash-lite)
+  pick <character-dir> <i>         build candidate i: layers + rig + anims + out/
+  export <character-dir>           re-bake out/ (gif, sheets) after edits
+  studio [workspace|sprite-dir] [--port N]  open the local studio (default ./assets)
+  init <dir>                       scaffold a project tree
+  check [--json]                   validate the project tree
+  --help                           this help
+`,
   );
 }
 
@@ -24,7 +38,80 @@ if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
 
 const [cmd, ...rest] = args.filter((a) => a !== "--json");
 
-if (cmd === "version") {
+function flag(name, fallback) {
+  const i = rest.indexOf(name);
+  return i === -1 ? fallback : rest[i + 1];
+}
+
+function fail(msg) {
+  if (asJson) console.log(JSON.stringify({ ok: false, error: msg }));
+  else console.error(msg);
+  process.exit(1);
+}
+
+if (cmd === "create") {
+  const ws = rest[0];
+  if (!ws || ws.startsWith("-")) fail(`missing workspace. Fix: \`pixart create ./assets --kind quadruped --subject pug\`.`);
+  const { readFileSync } = await import("node:fs");
+  const { startCharacter, generateCandidates, saveCandidates, pickCandidate } = await import("@pixart/ai/workspace");
+  const { makeNanoBananaProvider, enhanceSpec } = await import("@pixart/ai/node");
+  try {
+    const fromFile = flag("--spec") ? JSON.parse(readFileSync(flag("--spec"), "utf8")) : {};
+    const size = flag("--size");
+    const raw = {
+      ...fromFile,
+      ...Object.fromEntries(Object.entries({
+        kind: flag("--kind"), subject: flag("--subject"), details: flag("--details"),
+        size: size === undefined ? undefined : Number(size), style: flag("--style"),
+        proportions: flag("--proportions"), promptOverride: flag("--prompt"),
+      }).filter(([, v]) => v !== undefined)),
+    };
+    const model = flag("--model", "nano-banana");
+    const n = Math.max(1, Math.min(8, Number(flag("-n", "1"))));
+    const warnings = [];
+    let spec = raw;
+    if (!rest.includes("--no-enhance") && !raw.promptOverride && !raw.description) {
+      try {
+        spec = await enhanceSpec(raw);
+        if (!asJson) console.error(`enhanced: ${spec.description}`);
+      } catch (e) {
+        warnings.push(`enhance skipped: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    const { dir, slug, meta } = startCharacter(ws, spec, { name: flag("--name"), model });
+    if (!asJson) console.error(`[${slug}] generating ${n} candidate(s): ${meta.prompt}`);
+    const { images, errors: genErrors } = await generateCandidates(makeNanoBananaProvider({ model }), meta.spec, n);
+    const errors = [...warnings, ...genErrors];
+    const candidates = saveCandidates(dir, images);
+    const pickArg = flag("--pick");
+    const picked = pickArg === undefined ? null : pickCandidate(dir, Number(pickArg));
+    out(
+      { ok: true, dir, slug, prompt: meta.prompt, description: meta.spec.description ?? null, candidates, errors, picked: picked ? { exported: picked.exported, warnings: picked.built.warnings } : null },
+      `created ${dir}\n${candidates.map((c) => "  " + c).join("\n")}${errors.length ? `\nwarnings: ${errors.join("; ")}` : ""}\n` +
+        (picked ? `picked ${pickArg}: ${picked.exported.join(", ")}${picked.built.warnings.length ? `\n${picked.built.warnings.join("\n")}` : ""}` : `Fix: n/a — view the PNGs, then \`pixart pick ${dir} <i>\`.`),
+    );
+  } catch (e) {
+    fail(e instanceof Error ? e.message : String(e));
+  }
+} else if (cmd === "pick" || cmd === "export") {
+  const dir = rest[0];
+  if (!dir) fail(`missing character dir. Fix: \`pixart ${cmd} ./assets/pug${cmd === "pick" ? " 0" : ""}\`.`);
+  const { pickCandidate, exportCharacter } = await import("@pixart/ai/workspace");
+  try {
+    if (cmd === "pick") {
+      const i = Number(rest[1] ?? NaN);
+      if (!Number.isInteger(i)) fail(`missing candidate index. Fix: \`pixart pick ${dir} 0\`.`);
+      const { built, exported } = pickCandidate(dir, i);
+      out({ ok: true, dir, layers: built.layers.map((l) => l.name), anims: Object.keys(built.anims), exported, warnings: built.warnings },
+        `built ${dir}: layers ${built.layers.map((l) => l.name).join(", ")}; anims ${Object.keys(built.anims).join(", ")}\n${exported.map((f) => "  " + f).join("\n")}${built.warnings.length ? "\n" + built.warnings.join("\n") : ""}`);
+    } else {
+      const exported = exportCharacter(dir);
+      out({ ok: true, dir, exported }, exported.map((f) => "  " + f).join("\n"));
+    }
+  } catch (e) {
+    fail(e instanceof Error ? e.message : String(e));
+  }
+} else if (cmd === "version") {
   out({ ok: true, version: "0.0.1" }, "0.0.1");
 } else if (cmd === "init") {
   const { mkdirSync, writeFileSync } = await import("node:fs");
@@ -52,21 +139,18 @@ if (cmd === "version") {
   }
   out({ ok: true }, "ok");
 } else if (cmd === "studio") {
-  const { existsSync } = await import("node:fs");
+  const { existsSync, mkdirSync, readdirSync } = await import("node:fs");
   const { resolve, dirname } = await import("node:path");
   const { spawn } = await import("node:child_process");
   const { fileURLToPath } = await import("node:url");
   const portFlag = rest.indexOf("--port");
   const portValue = portFlag === -1 ? undefined : rest[portFlag + 1];
   const port = portValue ?? "5174";
-  const rawDir = rest.find((a) => !a.startsWith("--") && a !== portValue);
-  const dir = resolve(rawDir ?? "");
-  if (!rawDir || !existsSync(dir)) {
-    const msg = `bad sprite dir: ${rawDir ?? "(missing)"}. Fix: pass a dir holding sprite.pixart.json (try \`node bin/pixart.js init <dir>\`).`;
-    if (asJson) console.log(JSON.stringify({ ok: false, error: msg }));
-    else console.error(msg);
-    process.exit(1);
-  }
+  const rawDir = rest.find((a) => !a.startsWith("--") && a !== portValue) ?? "assets";
+  const dir = resolve(rawDir);
+  mkdirSync(dir, { recursive: true });
+  // A sprite dir opens the editor directly; anything else is a workspace.
+  const isSprite = readdirSync(dir).some((f) => f.endsWith(".pixart.json"));
   const studioDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "apps", "studio");
   if (!existsSync(studioDir)) {
     const msg = `studio not installed at ${studioDir}. Fix: pull the latest main; apps/studio ships with the repo.`;
@@ -74,10 +158,12 @@ if (cmd === "version") {
     else console.error(msg);
     process.exit(1);
   }
-  const url = `http://localhost:${port}/?dir=${encodeURIComponent(dir)}`;
+  const url = `http://localhost:${port}/?${isSprite ? "dir" : "ws"}=${encodeURIComponent(dir)}`;
   out({ ok: true, url, dir }, `pixart studio → ${url}\nFix: n/a — keep this running; Ctrl-C to stop.`);
   if (!asJson) {
-    const child = spawn("npx", ["-y", "vite", "--port", port], { cwd: studioDir, stdio: "inherit" });
+    const child = spawn("npx", ["-y", "vite", "--port", port], {
+      cwd: studioDir, stdio: "inherit", env: { ...process.env, PIXART_WORKSPACE: isSprite ? dirname(dir) : dir },
+    });
     child.on("exit", (code) => process.exit(code ?? 0));
   }
 } else {
