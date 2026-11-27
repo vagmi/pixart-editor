@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { encodePNGNode } from "@pixart/io/node";
 import { mulberry32 } from "@pixart/core";
-import { cleanupIsolated, downscaleArea, extractPalette, pixelize, addOutline } from "../src/index.js";
+import { cleanupIsolated, downscaleArea, extractPalette, keyOutBackground, pixelize, addOutline } from "../src/index.js";
 import { makeNanoBananaProvider, resolveModelId } from "../src/node.js";
 
 describe("downscaleArea", () => {
@@ -94,6 +94,29 @@ describe("addOutline", () => {
     expect(out.indices[4]).toBe(px.indices[4]); // center untouched
     expect(out.indices[0]).toBe(before); // corner outlined
     expect(out.indices[1]).toBe(before); // edge outlined
+  });
+});
+
+describe("keyOutBackground", () => {
+  it("keys the corner color transparent, spares the subject", () => {
+    // Red backdrop, blue 2x2 subject center.
+    const src = new Uint8ClampedArray(4 * 4 * 4);
+    for (let i = 0; i < 16; i++) {
+      src.set([200, 20, 20, 255], i * 4);
+    }
+    for (const [x, y] of [[1, 1], [2, 1], [1, 2], [2, 2]]) {
+      src.set([30, 30, 220, 255], (y * 4 + x) * 4);
+    }
+    const out = keyOutBackground(src, 4, 4);
+    expect([...out.slice(0, 4)]).toEqual([0, 0, 0, 0]);
+    expect([...out.slice((1 * 4 + 1) * 4, (1 * 4 + 1) * 4 + 4)]).toEqual([30, 30, 220, 255]);
+  });
+
+  it("does not mutate the input", () => {
+    const src = new Uint8ClampedArray([200, 20, 20, 255]);
+    const out = keyOutBackground(src, 1, 1);
+    expect(src[3]).toBe(255);
+    expect(out[3]).toBe(0);
   });
 });
 

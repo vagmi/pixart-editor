@@ -76,3 +76,21 @@ export async function saveDoc(dir: string, doc: PixartDoc): Promise<void> {
   });
   await parse(res);
 }
+
+export async function generateImage(prompt: string, model = "nano-banana"): Promise<{ pngB64: string; width: number; height: number }> {
+  const res = await fetch("/api/generate", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ prompt, model }),
+  });
+  const body = (await parse(res)) as unknown as { pngB64: string; width: number; height: number };
+  if (typeof body.pngB64 !== "string") throw new Error(`bad generate response. Fix: retry.`);
+  return body;
+}
+
+export function b64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}

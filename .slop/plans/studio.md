@@ -1,5 +1,9 @@
 # Studio Build Plan — `apps/studio` (local-first Vite + React)
 
+> Order update (2026-11-27): generation moved ahead of timeline — assets have
+> to exist before there is anything to animate. Stage 4a (generate) is DONE;
+> timeline is next.
+
 ## Goal
 
 Build the local studio that the roadmap promises: `npx pixart-studio` (and
@@ -115,7 +119,12 @@ in the same shell.
     `GeneratePanel.tsx`: prompt/size/seed/outW-outH/mode/palette-source,
     preview of `pixelize` + `addOutline` result (client-side, pure
     `@pixart/ai`), one-click save-to-layer (`saveLayerPNG` semantics).
-    Masters ≥128px enforced in UI (skill rule).
+    Masters ≥128px enforced in UI (skill rule). — GENERATE HALF DONE
+    (2026-11-27): proxy + panel + single-layer + quadruped split/auto-rig +
+    new-blank-sprite + `keyOutBackground`, all browser-verified. Also ported
+    the segmenter to `@pixart/ai` (`segment.ts`) and refactored
+    `examples/lib/quadruped.mjs` onto it (PNG frames/sheets byte-identical).
+    Export + check panels still pending.
 17. `ExportPanel.tsx` — client-side `packGrid` sheet preview + `sheet.json`
     view, `encodeGIF` preview (`<img>` blob), download buttons; Node writers
     (`writeSheet`/`writeGIF`/`writeFramesPNG`) invoked via `POST /api/export`

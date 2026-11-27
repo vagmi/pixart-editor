@@ -49,6 +49,9 @@ interface ProjectContextValue {
   setPixel: (x: number, y: number, index: number) => void;
   moveLayer: (name: string, delta: -1 | 1) => void;
   addLayer: (name: string) => void;
+  addLayerWithPixels: (name: string, indices: Uint8Array) => void;
+  replaceRig: (rig: PixartRig | null) => void;
+  setPaletteColors: (palette: RGBA[]) => void;
   addColor: (color: RGBA) => void;
   save: () => Promise<void>;
   createRig: () => void;
@@ -222,6 +225,34 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
 
   const addColor = useCallback((color: RGBA) => {
     setPalette((prev) => [...prev, color]);
+    setDirty(true);
+  }, []);
+
+  const setPaletteColors = useCallback((colors: RGBA[]) => {
+    setPalette(colors);
+    setDirty(true);
+  }, []);
+
+  /** Add a layer with full pixel content, or replace the layer if it exists. */
+  const addLayerWithPixels = useCallback(
+    (name: string, indices: Uint8Array) => {
+      if (!doc || indices.length !== doc.width * doc.height) return;
+      setLayers((prev) => {
+        if (prev.some((l) => l.name === name)) {
+          return prev.map((l) => (l.name === name ? { ...l, indices: new Uint8Array(indices) } : l));
+        }
+        return [...prev, { name, visible: true, indices: new Uint8Array(indices) }];
+      });
+      setSelectedLayer(name);
+      setDirty(true);
+    },
+    [doc],
+  );
+
+  const replaceRig = useCallback((next: PixartRig | null) => {
+    setRig(next);
+    setSelectedBone(next?.bones[0]?.id ?? null);
+    setPose({});
     setDirty(true);
   }, []);
 
@@ -416,8 +447,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       setPixel, moveLayer, addLayer, addColor, save,
       createRig, deleteRig, selectBone, addBone, deleteBone, updateBone,
       renameBone, setBinding, setOrigin, setBoneDelta, dragBoneTo, chainFor, resetPose,
+      addLayerWithPixels, replaceRig, setPaletteColors,
     }),
-    [dir, doc, layers, palette, selectedLayer, selectedColor, zoom, dirty, status, error, loading, interact, rig, pose, selectedBone, fk, viewLayers, open, selectLayer, selectColor, toggleVisible, setPixel, moveLayer, addLayer, addColor, save, createRig, deleteRig, selectBone, addBone, deleteBone, updateBone, renameBone, setBinding, setOrigin, setBoneDelta, dragBoneTo, chainFor, resetPose],
+    [dir, doc, layers, palette, selectedLayer, selectedColor, zoom, dirty, status, error, loading, interact, rig, pose, selectedBone, fk, viewLayers, open, selectLayer, selectColor, toggleVisible, setPixel, moveLayer, addLayer, addColor, save, createRig, deleteRig, selectBone, addBone, deleteBone, updateBone, renameBone, setBinding, setOrigin, setBoneDelta, dragBoneTo, chainFor, resetPose, addLayerWithPixels, replaceRig, setPaletteColors],
   );
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;
 }

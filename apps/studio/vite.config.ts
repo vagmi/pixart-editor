@@ -4,7 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { readLayerBytes, readProject, saveDoc, saveLayerPng } from "./server/handlers.mjs";
+import { readLayerBytes, readProject, saveDoc, saveLayerPng, generateImage } from "./server/handlers.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(root, "..", "..");
@@ -60,6 +60,9 @@ function studioApi(): { name: string; configureServer: (server: { middlewares: {
           } else if (req.method === "POST" && url.pathname === "/api/save-doc") {
             const body = JSON.parse(await readBody(req)) as { dir: string; doc: Parameters<typeof saveDoc>[1] };
             ok(res, { docFile: saveDoc(body.dir, body.doc) });
+          } else if (req.method === "POST" && url.pathname === "/api/generate") {
+            const body = JSON.parse(await readBody(req)) as { prompt: string; model?: string };
+            ok(res, await generateImage({ prompt: body.prompt, model: body.model }));
           } else {
             next();
           }
@@ -82,7 +85,7 @@ export default defineConfig({
       { find: /^@pixart\/io\/browser$/, replacement: resolve(repo, "packages/io/src/browser.ts") },
       { find: /^@pixart\/io$/, replacement: resolve(repo, "packages/io/src/index.ts") },
       { find: /^@pixart\/rig$/, replacement: resolve(repo, "packages/rig/src/index.ts") },
-      { find: /^@pixart\/ai$/, replacement: resolve(repo, "packages/ai/src/pixelize.ts") },
+      { find: /^@pixart\/ai$/, replacement: resolve(repo, "packages/ai/src/index.ts") },
       { find: /^@pixart\/export$/, replacement: resolve(repo, "packages/export/src/index.ts") },
     ],
   },

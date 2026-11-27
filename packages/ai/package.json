@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@pixart/core": "*",
-    "@pixart/io": "*"
+    "@pixart/io": "*",
+    "@pixart/rig": "*"
   }
 }

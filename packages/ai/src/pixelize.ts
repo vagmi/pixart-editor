@@ -79,6 +79,27 @@ export function downscaleArea(src: Uint8ClampedArray, srcW: number, srcH: number
   return out;
 }
 
+/** Zero out pixels near the corner-average color (model backdrops).
+ * Models render on solid backdrops; the corner average estimates it and any
+ * pixel within `tolerance` (Euclidean RGB) is keyed transparent. Returns a
+ * new buffer. Port of the example gait pipeline's keyBackground. */
+export function keyOutBackground(src: Uint8ClampedArray, w: number, h: number, tolerance = 60): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(src);
+  const corner = (x: number, y: number): number => (y * w + x) * 4;
+  const pts = [corner(0, 0), corner(w - 1, 0), corner(0, h - 1), corner(w - 1, h - 1)];
+  const seed = [0, 1, 2].map((c) => pts.reduce((a, k) => a + src[k + c]!, 0) / pts.length);
+  const tol2 = tolerance * tolerance;
+  for (let i = 0; i < out.length; i += 4) {
+    const dr = out[i]! - seed[0]!;
+    const dg = out[i + 1]! - seed[1]!;
+    const db = out[i + 2]! - seed[2]!;
+    if (dr * dr + dg * dg + db * db < tol2) {
+      out[i] = 0; out[i + 1] = 0; out[i + 2] = 0; out[i + 3] = 0;
+    }
+  }
+  return out;
+}
+
 function keyOf(r: number, g: number, b: number, a: number): number {
   return (((r * 256 + g) * 256 + b) * 256 + a) >>> 0;
 }

@@ -11,6 +11,43 @@ function css([r, g, b, a = 255]: RGBA): string {
   return `rgba(${r},${g},${b},${(a / 255).toFixed(3)})`;
 }
 
+/** Indexed pixels to raw RGBA bytes (transparent index 0 → clear). */
+export function indicesToRgba(indices: Uint8Array, palette: RGBA[]): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(indices.length * 4);
+  for (let i = 0; i < indices.length; i++) {
+    const [r, g, b, a = 255] = palette[indices[i]!] ?? [0, 0, 0, 0];
+    out[i * 4] = r;
+    out[i * 4 + 1] = g;
+    out[i * 4 + 2] = b;
+    out[i * 4 + 3] = a;
+  }
+  return out;
+}
+
+/** Paint indexed pixels to a canvas at integer zoom (nearest-neighbor). */
+export function paintIndices(
+  canvas: HTMLCanvasElement,
+  indices: Uint8Array,
+  palette: RGBA[],
+  width: number,
+  height: number,
+  zoom: number,
+): void {
+  const z = Math.max(1, Math.floor(zoom));
+  canvas.width = width * z;
+  canvas.height = height * z;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.imageSmoothingEnabled = false;
+  const img = ctx.createImageData(width, height);
+  img.data.set(indicesToRgba(indices, palette));
+  const flat = document.createElement("canvas");
+  flat.width = width;
+  flat.height = height;
+  flat.getContext("2d")!.putImageData(img, 0, 0);
+  ctx.drawImage(flat, 0, 0, width * z, height * z);
+}
+
 /** Composite indexed layers (index 0 = clear) to raw 1x RGBA bytes. */
 export function compositeLayers(layers: RenderLayer[], palette: RGBA[], width: number, height: number): Uint8ClampedArray {
   const px = new Uint8ClampedArray(width * height * 4);

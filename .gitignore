@@ -12,3 +12,6 @@ apps/studio/node_modules/
 packages/*/dist/
 out/
 renders/
+# playwright-cli scratch dumps (a11y snapshots)
+/g*.yaml
+/h*.yaml

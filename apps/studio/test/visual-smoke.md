@@ -79,3 +79,26 @@ Same fixture, starting from `rig: null`:
 7. Golden: `apps/studio/test/smoke-rig.png`.
 8. Radix `Select` needs a non-empty sentinel for "unbound" (`__none__` mapped
    back to `null`) — empty-string items are unreliable.
+
+## Generate pass (server proxy + pixelize + split)
+
+- `POST /api/generate` proxies Gemini (`GEMINI_API_KEY` server-side, never in
+  the browser): slime prompt → 1024x1024 PNG in ~5s, verified via curl.
+- New-blank-sprite form creates + opens a dir (`/tmp/pixart-gen` 64x64) with
+  no project open; `saveDoc` mkdirs and defaults the filename.
+- In-browser generation → `pixelize` + `addOutline` preview. First attempt
+  came back fully opaque (4096/4096): models return opaque masters, so
+  `keyOutBackground` (new in `@pixart/ai`, port of the gait script's keying,
+  unit-tested) runs before pixelize behind a checked-by-default "key out
+  backdrop" toggle. Second attempt: 1680/4096 opaque.
+- Save-as-layer → top-bar save writes `layers/gen.png` + doc (22 colors).
+  Clean load after: 0 console errors.
+- Quadruped split on fresh model output is prompt-sensitive: two dog wordings
+  yielded merged legs → split correctly refused with `no legs detected.
+  Fix: ...` and no partial state. The wiring (masks → 5 layers → pivot rig →
+  save) was instead verified on the proven pug master via the exact panel
+  code path in node: ySplit 91, facing right (byte-identical decisions to
+  `examples/pug/gait.mjs`), then opened in the studio — 5 layers, 21 colors,
+  3-bone rig, pug + overlay render (`smoke-split.png`). Lesson: keep a
+  "known-splittable" prompt in the skill (pug wording); don't burn quota
+  re-proving the segmenter.

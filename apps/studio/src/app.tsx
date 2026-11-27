@@ -5,6 +5,7 @@ import { CanvasPanel } from "./panels/CanvasPanel.js";
 import { LayersPanel } from "./panels/LayersPanel.js";
 import { PalettePanel } from "./panels/PalettePanel.js";
 import { RigPanel } from "./panels/RigPanel.js";
+import { GeneratePanel } from "./panels/GeneratePanel.js";
 import { useProject } from "./state/project.js";
 
 export function App() {
@@ -43,14 +44,19 @@ export function App() {
       </header>
       <p className="opacity-65 mt-0" role="status">{status}</p>
       {error && <p role="alert" className="text-destructive whitespace-pre-wrap">{error}</p>}
-      {dir && (
+      {dir ? (
         <main className="grid gap-4" style={{ gridTemplateColumns: "1fr 260px" }}>
           <CanvasPanel />
           <div className="flex flex-col gap-4">
             <LayersPanel />
             <PalettePanel />
             <RigPanel />
+            <GeneratePanel />
           </div>
+        </main>
+      ) : (
+        <main className="max-w-[420px]">
+          <GeneratePanel />
         </main>
       )}
     </div>
