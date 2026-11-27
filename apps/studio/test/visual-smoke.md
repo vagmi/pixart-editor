@@ -57,3 +57,25 @@ playwright-cli snapshot   # expect: status "open …: 1 layers, 2 colors", canva
 - `getImageData` probing logs a `willReadFrequently` warning — test artifact,
   not an app bug; the app never reads the canvas back.
 - Port 5174 is taken on this machine by an unrelated service; 5182 is used here.
+
+## Rig pass (Stage 2, shadcn controls)
+
+Same fixture, starting from `rig: null`:
+
+1. **Create.** Click `create rig` → status confirms; panel shows the `body`
+   pin, origin spinners (2,2 = sprite center), empty bindings.
+2. **Grow.** `+child` on `body` → `bone-2` (len 8) with editor (rest/len/
+   min/max, parent select, offset) and an empty pose fieldset.
+3. **Bind.** Open the `body` binding combobox (Radix listbox), pick `bone-2`.
+4. **Pose via keyboard.** Focus the pose slider, 5× PageUp → Radix commits
+   `aria-valuenow="0.5"` exactly; canvas bakes the rotation live. Reset pose
+   returns the slider to `0` and the canvas to the file pixels — the native
+   range-input stuck-value bug is gone by construction (numbers, not strings).
+5. **IK drag.** Set `len` to 1 (length-8 tip sits off a 4x4 canvas), switch to
+   `rig` mode, mousedown on the tip pixel, drag one pixel down: slider reads
+   `0.7853981633974483` (π/4 — exact for that drag), canvas bakes.
+6. **Save.** `save *` writes `rig: { bones, bindings, origin }` to
+   `sprite.pixart.json` (verified on disk; pose stays session-only).
+7. Golden: `apps/studio/test/smoke-rig.png`.
+8. Radix `Select` needs a non-empty sentinel for "unbound" (`__none__` mapped
+   back to `null`) — empty-string items are unreliable.

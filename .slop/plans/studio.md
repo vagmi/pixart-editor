@@ -85,13 +85,16 @@ in the same shell.
     change; land it before rig UI.
 11. `src/canvas/rigOverlay.ts` — draw bones (base→tip), joints, selected
     bone highlight, IK target handle. Hit-test helper (nearest joint within
-    6/zoom px).
+    6/zoom px). — DONE, overlay + hit-test lib-tested and browser-verified.
 12. `src/panels/RigPanel.tsx` — bone list CRUD (add child, rename, delete,
     restAngle/length/min/max/offset editors), binding editor
     (layer→bone dropdown), pose sliders (±clamped deltas via `clampDelta`),
     live `bakePose` preview on canvas. IK drag on canvas: dragging a tip
     runs `solveTwoBone` (2-bone chain) else `solveFABRIK`, writes pose deltas
     back to state (clamped). Pose save → `anims` scratch pose or rest update.
+    — DONE (Radix Slider keyboard path exact, π/4 canvas drag verified,
+    rig save roundtripped). Controls are shadcn/ui throughout (ADR 0004)
+    after a native range input fell out of sync with React state.
 13. Tests: FK/IK are already lib-tested; add studio tests for overlay
     hit-test + pose-slider clamping + binding validation errors.
 

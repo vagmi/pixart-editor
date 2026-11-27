@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -71,11 +72,12 @@ function studioApi(): { name: string; configureServer: (server: { middlewares: {
 }
 
 export default defineConfig({
-  plugins: [react(), studioApi()],
+  plugins: [react(), tailwindcss(), studioApi()],
   root,
   server: { port: 5174, strictPort: false },
   resolve: {
     alias: [
+      { find: /^@\//, replacement: `${resolve(root, "src")}/` },
       { find: /^@pixart\/core$/, replacement: resolve(repo, "packages/core/src/index.ts") },
       { find: /^@pixart\/io\/browser$/, replacement: resolve(repo, "packages/io/src/browser.ts") },
       { find: /^@pixart\/io$/, replacement: resolve(repo, "packages/io/src/index.ts") },

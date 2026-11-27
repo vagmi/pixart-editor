@@ -26,6 +26,7 @@
     "build": "vite build && tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@pixart/rig": "*",
     "pngjs": "^7.0.0"
   }
 }

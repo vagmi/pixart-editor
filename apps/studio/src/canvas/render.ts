@@ -60,11 +60,13 @@ export function renderStack(
   if (!ctx) return;
   ctx.imageSmoothingEnabled = false;
   drawCheckerboard(ctx, width, height, z);
-  const img = new ImageData(compositeLayers(layers, palette, width, height), width, height);
   const flat = document.createElement("canvas");
   flat.width = width;
   flat.height = height;
-  flat.getContext("2d")!.putImageData(img, 0, 0);
+  const fctx = flat.getContext("2d")!;
+  const img = fctx.createImageData(width, height);
+  img.data.set(compositeLayers(layers, palette, width, height));
+  fctx.putImageData(img, 0, 0);
   ctx.drawImage(flat, 0, 0, width * z, height * z);
   if (showGrid && z >= 4) {
     ctx.strokeStyle = "rgba(255,255,255,0.08)";

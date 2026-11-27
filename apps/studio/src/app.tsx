@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { CanvasPanel } from "./panels/CanvasPanel.js";
 import { LayersPanel } from "./panels/LayersPanel.js";
 import { PalettePanel } from "./panels/PalettePanel.js";
+import { RigPanel } from "./panels/RigPanel.js";
 import { useProject } from "./state/project.js";
 
 export function App() {
@@ -17,35 +20,36 @@ export function App() {
   }, [open]);
 
   return (
-    <div style={{ padding: 16, maxWidth: 1200 }}>
-      <header style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
-        <h1 style={{ fontSize: 16, margin: "0 12px 0 0" }}>pixart studio</h1>
+    <div className="p-4 max-w-[1200px]">
+      <header className="flex gap-2 items-center mb-1">
+        <h1 className="text-base m-0 mr-3">pixart studio</h1>
         <form
+          className="flex gap-1.5 flex-1"
           onSubmit={(e) => {
             e.preventDefault();
             if (input.trim()) void open(input.trim());
           }}
-          style={{ display: "flex", gap: 6, flex: 1 }}
         >
-          <input
+          <Input
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="sprite dir, e.g. /tmp/my-assets/hero"
             aria-label="sprite dir"
-            style={{ flex: 1 }}
+            className="flex-1"
           />
-          <button type="submit" disabled={loading}>{loading ? "opening…" : "open"}</button>
+          <Button type="submit" disabled={loading}>{loading ? "opening…" : "open"}</Button>
         </form>
-        <button onClick={() => void save()} disabled={!dir || !dirty}>save{dirty ? " *" : ""}</button>
+        <Button onClick={() => void save()} disabled={!dir || !dirty}>save{dirty ? " *" : ""}</Button>
       </header>
-      <p style={{ opacity: 0.65, marginTop: 0 }} role="status">{status}</p>
-      {error && <p role="alert" style={{ color: "#ff9d9d", whiteSpace: "pre-wrap" }}>{error}</p>}
+      <p className="opacity-65 mt-0" role="status">{status}</p>
+      {error && <p role="alert" className="text-destructive whitespace-pre-wrap">{error}</p>}
       {dir && (
-        <main style={{ display: "grid", gridTemplateColumns: "1fr 240px", gap: 16 }}>
+        <main className="grid gap-4" style={{ gridTemplateColumns: "1fr 260px" }}>
           <CanvasPanel />
-          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div className="flex flex-col gap-4">
             <LayersPanel />
             <PalettePanel />
+            <RigPanel />
           </div>
         </main>
       )}

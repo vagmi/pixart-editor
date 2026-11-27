@@ -1,12 +1,26 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import type { RGBA } from "@pixart/core";
-import { loadLayer, loadProject, saveDoc, saveLayer, type PixartDoc } from "../api/client.js";
+import { makeLayerStack, makePalette, type RGBA } from "@pixart/core";
+import {
+  bakePose,
+  clampDelta,
+  forwardKinematics,
+  movableChain,
+  solveChainToPose,
+  type BoneDef,
+  type BonePlacement,
+  type Pose,
+  type Vec,
+} from "@pixart/rig";
+import { loadLayer, loadProject, saveDoc, saveLayer, type PixartDoc, type PixartRig } from "../api/client.js";
+import type { RenderLayer } from "../canvas/render.js";
 
 export interface LayerData {
   name: string;
   visible: boolean;
   indices: Uint8Array;
 }
+
+export type Interact = "paint" | "rig";
 
 interface ProjectContextValue {
   dir: string;
@@ -20,16 +34,36 @@ interface ProjectContextValue {
   status: string;
   error: string | null;
   loading: boolean;
+  interact: Interact;
+  rig: PixartRig | null;
+  pose: Pose;
+  selectedBone: string | null;
+  fk: Record<string, BonePlacement>;
+  viewLayers: RenderLayer[];
   open: (dir: string) => Promise<void>;
   selectLayer: (name: string) => void;
   selectColor: (index: number) => void;
   setZoom: (zoom: number) => void;
+  setInteract: (mode: Interact) => void;
   toggleVisible: (name: string) => void;
   setPixel: (x: number, y: number, index: number) => void;
   moveLayer: (name: string, delta: -1 | 1) => void;
   addLayer: (name: string) => void;
   addColor: (color: RGBA) => void;
   save: () => Promise<void>;
+  createRig: () => void;
+  deleteRig: () => void;
+  selectBone: (id: string | null) => void;
+  addBone: (parent: string | null) => void;
+  deleteBone: (id: string) => void;
+  updateBone: (id: string, patch: Partial<BoneDef>) => void;
+  renameBone: (id: string, name: string) => void;
+  setBinding: (layer: string, bone: string | null) => void;
+  setOrigin: (origin: Vec) => void;
+  setBoneDelta: (id: string, delta: number) => void;
+  dragBoneTo: (chain: string[], target: Vec) => void;
+  chainFor: (tipId: string) => string[] | null;
+  resetPose: () => void;
 }
 
 const ProjectContext = createContext<ProjectContextValue | null>(null);
@@ -72,6 +106,24 @@ function indicesToRgba(indices: Uint8Array, palette: RGBA[]): Uint8ClampedArray 
   return out;
 }
 
+function descendants(bones: BoneDef[], id: string): Set<string> {
+  const kids = new Map<string, string[]>();
+  for (const b of bones) {
+    if (b.parent !== null) kids.set(b.parent, [...(kids.get(b.parent) ?? []), b.id]);
+  }
+  const out = new Set([id]);
+  const stack = [id];
+  while (stack.length > 0) {
+    for (const k of kids.get(stack.pop()!) ?? []) {
+      if (!out.has(k)) {
+        out.add(k);
+        stack.push(k);
+      }
+    }
+  }
+  return out;
+}
+
 export function ProjectProvider({ children }: { children: ReactNode }) {
   const [dir, setDir] = useState("");
   const [doc, setDoc] = useState<PixartDoc | null>(null);
@@ -84,6 +136,10 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState("open a sprite dir (?dir=) to begin");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [interact, setInteract] = useState<Interact>("paint");
+  const [rig, setRig] = useState<PixartRig | null>(null);
+  const [pose, setPose] = useState<Pose>({});
+  const [selectedBone, setSelectedBone] = useState<string | null>(null);
 
   const open = useCallback(async (nextDir: string) => {
     setLoading(true);
@@ -102,8 +158,12 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       setPalette(pal);
       setSelectedLayer(nextLayers[0]?.name ?? null);
       setSelectedColor(pal.length > 1 ? 1 : 0);
+      setRig(nextDoc.rig);
+      setPose({});
+      setSelectedBone(nextDoc.rig?.bones[0]?.id ?? null);
       setDirty(false);
-      setStatus(`open ${nextDir}: ${nextLayers.length} layers, ${pal.length} colors`);
+      const rigNote = nextDoc.rig ? `, rig ${nextDoc.rig.bones.length} bones` : ", no rig";
+      setStatus(`open ${nextDir}: ${nextLayers.length} layers, ${pal.length} colors${rigNote}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -113,6 +173,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
 
   const selectLayer = useCallback((name: string) => setSelectedLayer(name), []);
   const selectColor = useCallback((index: number) => setSelectedColor(index), []);
+  const selectBone = useCallback((id: string | null) => setSelectedBone(id), []);
 
   const toggleVisible = useCallback((name: string) => {
     setLayers((prev) => prev.map((l) => (l.name === name ? { ...l, visible: !l.visible } : l)));
@@ -164,6 +225,147 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     setDirty(true);
   }, []);
 
+  const markDirtyRig = useCallback((next: PixartRig | null) => {
+    setRig(next);
+    setSelectedBone((prev) => (next && prev && next.bones.some((b) => b.id === prev) ? prev : (next?.bones[0]?.id ?? null)));
+    setDirty(true);
+  }, []);
+
+  const createRig = useCallback(() => {
+    if (!doc || rig) return;
+    markDirtyRig({
+      bones: [{ id: "body", parent: null, restAngle: 0, length: 0, minAngle: 0, maxAngle: 0 }],
+      bindings: [],
+      origin: { x: Math.floor(doc.width / 2), y: Math.floor(doc.height / 2) },
+    });
+    setPose({});
+    setStatus("rig created: add bones, bind layers, drag on canvas in rig mode");
+  }, [doc, rig, markDirtyRig]);
+
+  const deleteRig = useCallback(() => {
+    markDirtyRig(null);
+    setPose({});
+  }, [markDirtyRig]);
+
+  const addBone = useCallback(
+    (parent: string | null) => {
+      if (!rig) return;
+      let n = rig.bones.length + 1;
+      let id = `bone-${n}`;
+      while (rig.bones.some((b) => b.id === id)) id = `bone-${++n}`;
+      markDirtyRig({ ...rig, bones: [...rig.bones, { id, parent, restAngle: 0, length: 8, minAngle: -Math.PI, maxAngle: Math.PI }] });
+      setSelectedBone(id);
+    },
+    [rig, markDirtyRig],
+  );
+
+  const deleteBone = useCallback(
+    (id: string) => {
+      if (!rig) return;
+      const gone = descendants(rig.bones, id);
+      markDirtyRig({
+        ...rig,
+        bones: rig.bones.filter((b) => !gone.has(b.id)),
+        bindings: rig.bindings.filter((bd) => !gone.has(bd.bone)),
+      });
+      setPose((prev) => {
+        const next = { ...prev };
+        for (const g of gone) delete next[g];
+        return next;
+      });
+    },
+    [rig, markDirtyRig],
+  );
+
+  const updateBone = useCallback(
+    (id: string, patch: Partial<BoneDef>) => {
+      if (!rig) return;
+      markDirtyRig({ ...rig, bones: rig.bones.map((b) => (b.id === id ? { ...b, ...patch, id: b.id } : b)) });
+    },
+    [rig, markDirtyRig],
+  );
+
+  const renameBone = useCallback(
+    (id: string, name: string) => {
+      if (!rig) return;
+      const clean = name.trim();
+      if (!clean || clean === id || rig.bones.some((b) => b.id === clean)) return;
+      markDirtyRig({
+        ...rig,
+        bones: rig.bones.map((b) => ({
+          ...b,
+          id: b.id === id ? clean : b.id,
+          parent: b.parent === id ? clean : b.parent,
+        })),
+        bindings: rig.bindings.map((bd) => (bd.bone === id ? { ...bd, bone: clean } : bd)),
+      });
+      setPose((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        next[clean] = next[id]!;
+        delete next[id];
+        return next;
+      });
+      setSelectedBone(clean);
+    },
+    [rig, markDirtyRig],
+  );
+
+  const setBinding = useCallback(
+    (layer: string, bone: string | null) => {
+      if (!rig) return;
+      const rest = rig.bindings.filter((bd) => bd.layer !== layer);
+      markDirtyRig({ ...rig, bindings: bone ? [...rest, { layer, bone }] : rest });
+    },
+    [rig, markDirtyRig],
+  );
+
+  const setOrigin = useCallback(
+    (origin: Vec) => {
+      if (!rig) return;
+      markDirtyRig({ ...rig, origin });
+    },
+    [rig, markDirtyRig],
+  );
+
+  const setBoneDelta = useCallback(
+    (id: string, delta: number) => {
+      if (!rig) return;
+      const bone = rig.bones.find((b) => b.id === id);
+      if (!bone) return;
+      const clamped = clampDelta(bone, delta);
+      setPose((prev) => ({ ...prev, [id]: clamped }));
+    },
+    [rig],
+  );
+
+  const dragBoneTo = useCallback(
+    (chain: string[], target: Vec) => {
+      if (!rig) return;
+      try {
+        setPose((prev) => solveChainToPose(rig.bones, prev, chain, target, rig.origin));
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [rig],
+  );
+
+  const chainFor = useCallback(
+    (tipId: string): string[] | null => {
+      if (!rig) return null;
+      try {
+        return movableChain(rig.bones, tipId);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        return null;
+      }
+    },
+    [rig],
+  );
+
+  const resetPose = useCallback(() => setPose({}), []);
+
   const save = useCallback(async () => {
     if (!doc) return;
     setError(null);
@@ -172,6 +374,8 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         ...doc,
         layers: layers.map((l) => ({ name: l.name, file: `layers/${l.name}.png` })),
         palette: palette.map(([r, g, b, a = 255]) => [r, g, b, a]),
+        rig,
+        anims: doc.anims,
       };
       for (const l of layers) {
         await saveLayer(dir, l.name, doc.width, doc.height, indicesToRgba(l.indices, palette));
@@ -183,16 +387,37 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [dir, doc, layers, palette]);
+  }, [dir, doc, layers, palette, rig]);
+
+  const fk = useMemo<Record<string, BonePlacement>>(
+    () => (rig ? forwardKinematics(rig.bones, pose, rig.origin) : {}),
+    [rig, pose],
+  );
+
+  const viewLayers = useMemo<RenderLayer[]>(() => {
+    if (!doc || !rig || rig.bones.length === 0) return layers;
+    if (!Object.values(pose).some((v) => v !== 0)) return layers;
+    const pal = makePalette(palette);
+    const stack = makeLayerStack(doc.width, doc.height, pal);
+    for (const l of layers) {
+      const sl = stack.addLayer(l.name);
+      sl.visible = l.visible;
+      sl.buffer.data.set(l.indices);
+    }
+    const baked = bakePose(stack, rig.bones, {}, pose, rig.bindings, rig.origin);
+    return [{ visible: true, indices: baked.data }];
+  }, [doc, layers, palette, rig, pose]);
 
   const value = useMemo<ProjectContextValue>(
     () => ({
       dir, doc, layers, palette, selectedLayer, selectedColor, zoom,
-      dirty, status, error, loading,
-      open, selectLayer, selectColor, setZoom, toggleVisible,
+      dirty, status, error, loading, interact, rig, pose, selectedBone, fk, viewLayers,
+      open, selectLayer, selectColor, setZoom, setInteract, toggleVisible,
       setPixel, moveLayer, addLayer, addColor, save,
+      createRig, deleteRig, selectBone, addBone, deleteBone, updateBone,
+      renameBone, setBinding, setOrigin, setBoneDelta, dragBoneTo, chainFor, resetPose,
     }),
-    [dir, doc, layers, palette, selectedLayer, selectedColor, zoom, dirty, status, error, loading, open, selectLayer, selectColor, toggleVisible, setPixel, moveLayer, addLayer, addColor, save],
+    [dir, doc, layers, palette, selectedLayer, selectedColor, zoom, dirty, status, error, loading, interact, rig, pose, selectedBone, fk, viewLayers, open, selectLayer, selectColor, toggleVisible, setPixel, moveLayer, addLayer, addColor, save, createRig, deleteRig, selectBone, addBone, deleteBone, updateBone, renameBone, setBinding, setOrigin, setBoneDelta, dragBoneTo, chainFor, resetPose],
   );
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;
 }

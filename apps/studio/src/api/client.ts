@@ -1,7 +1,9 @@
 // Typed fetch client for the studio dev-server API. PixartDoc is mirrored
 // here (not imported from @pixart/io/project) because that module pulls in
-// node:fs, which must never enter the browser bundle.
+// node:fs, which must never enter the browser bundle. Rig *types* come from
+// @pixart/rig, which is pure and browser-safe.
 import { decodePNGbrowser } from "@pixart/io/browser";
+import type { BoneDef, Clip, SkinBinding, Vec } from "@pixart/rig";
 
 export type RGBAColor = [number, number, number, number?];
 
@@ -10,14 +12,20 @@ export interface PixartLayerRef {
   file: string;
 }
 
+export interface PixartRig {
+  bones: BoneDef[];
+  bindings: SkinBinding[];
+  origin: Vec;
+}
+
 export interface PixartDoc {
   version: 1;
   width: number;
   height: number;
   layers: PixartLayerRef[];
   palette: RGBAColor[];
-  rig: null;
-  anims: Record<string, unknown>;
+  rig: PixartRig | null;
+  anims: Record<string, Clip>;
 }
 
 async function parse(res: Response): Promise<{ ok: boolean; error?: string } & Record<string, unknown>> {
