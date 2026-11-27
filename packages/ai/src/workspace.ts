@@ -7,16 +7,16 @@
 //   <ws>/<slug>/sprite.pixart.json    layers + palette + rig + anims
 //   <ws>/<slug>/layers/*.png
 //   <ws>/<slug>/out/                  preview.png, <anim>.gif, <anim>-sheet/
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { RGBA } from "@pixart/core";
 import { decodePNGNode, encodePNGNode } from "@pixart/io/node";
 import { loadLayerPNG, readPixartJson, saveLayerPNG, writePixartJson, type PixartDoc } from "@pixart/io/project";
 import { encodeGIF, packGrid } from "@pixart/export";
 import { bakeAnimation, buildAsset, opaqueBounds, type BuiltCharacter } from "./build.js";
-import { buildPrompt, describeSpec, slugify, validateSpec, type CharacterSpec } from "./character.js";
+import { buildPrompt, describeSpec, isRigged, slugify, validateSpec, type CharacterSpec } from "./character.js";
 import { makeManifest, normalizeEffects, parseHexColor, phaserSnippet, type EffectId, type PhaserAnimation } from "./effects.js";
-import { SEQUENCE_TEMPLATES, buildSequence, sequenceFramePrompt } from "./sequence.js";
+import { SEQUENCE_TEMPLATES, gridFromBase, renderOnGrid, sequenceFramePrompt, templateFrames, type AnimationEnd, type Grid, type Rect } from "./sequence.js";
 import { estimateBackdrop } from "./pixelize.js";
 import type { GeneratedImage, ImageProvider } from "./pixelize.js";
 
@@ -30,8 +30,26 @@ export interface CharacterMeta {
   candidates: string[];
   picked: number | null;
   warnings?: string[];
-  /** Last generated frame sequence (flipbook) and its raw renders. */
+  /** @deprecated single sequence (session 3); migrated into `animations`. */
   sequence?: { name: string; template: string | null; instructions: string[]; fps: number; renders: string[] };
+  /** Registration shared by every flipbook animation (see sequence.ts). */
+  grid?: Grid;
+  /** Doc pixel (0,0) = grid cell (x0, y0). */
+  canvas?: { x0: number; y0: number };
+  /** Layer used as frame 0 of every animation (rest pose / intact). */
+  baseLayer?: string;
+  /** Named flipbook animations and the raw renders they came from. */
+  animations?: Record<string, AnimationMeta>;
+}
+
+export interface AnimationMeta {
+  template: string | null;
+  instructions: string[];
+  fps: number;
+  loop: boolean;
+  end: AnimationEnd;
+  /** Raw edit renders (frame 1..n), relative to the asset dir. */
+  renders: string[];
 }
 
 export interface CharacterSummary {
@@ -192,45 +210,188 @@ function indicesOf(rgba: Uint8ClampedArray, palette: RGBA[]): Uint8Array {
   return out;
 }
 
-export interface SequenceOptions {
-  /** Template id (explode, break, defeat, collect) … */
+export interface AnimationOptions {
+  /** Template id (attack, taunt, hurt, defeat, jump, cast, explode, break, collect, activate) … */
   template?: string;
   /** … or custom instructions, one per generated frame. */
   frames?: string[];
-  /** Flipbook name (defaults to the template id or "sequence"). */
+  /** Animation name (defaults to the template id, else "custom"). */
   name?: string;
   fps?: number;
+  loop?: boolean;
+  end?: AnimationEnd;
+}
+/** @deprecated use AnimationOptions */
+export type SequenceOptions = AnimationOptions;
+
+export function animationName(raw: string): string {
+  return raw.toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 24);
+}
+
+/** In-memory canvas: every layer as RGBA at the doc size, positioned on the grid. */
+interface Canvas {
+  x0: number;
+  y0: number;
+  w: number;
+  h: number;
+  order: string[];
+  layers: Map<string, Uint8ClampedArray>;
+}
+
+function loadCanvas(dir: string, doc: PixartDoc, origin: { x0: number; y0: number }): Canvas {
+  const layers = new Map<string, Uint8ClampedArray>();
+  for (const l of doc.layers) layers.set(l.name, loadLayerPNG(dir, l.file).rgba);
+  return { x0: origin.x0, y0: origin.y0, w: doc.width, h: doc.height, order: doc.layers.map((l) => l.name), layers };
+}
+
+/** Grow the canvas to include `rect`, padding every layer (edits survive).
+ * Returns the shift applied to existing content (for the rig origin). */
+function growCanvas(cv: Canvas, rect: Rect): { dx: number; dy: number } {
+  const nx0 = Math.min(cv.x0, rect.x0), ny0 = Math.min(cv.y0, rect.y0);
+  const nx1 = Math.max(cv.x0 + cv.w, rect.x0 + rect.w), ny1 = Math.max(cv.y0 + cv.h, rect.y0 + rect.h);
+  const nw = nx1 - nx0, nh = ny1 - ny0;
+  const dx = cv.x0 - nx0, dy = cv.y0 - ny0;
+  if (nw === cv.w && nh === cv.h) return { dx: 0, dy: 0 };
+  for (const [name, rgba] of cv.layers) {
+    const out = new Uint8ClampedArray(nw * nh * 4);
+    for (let y = 0; y < cv.h; y++) out.set(rgba.subarray(y * cv.w * 4, (y + 1) * cv.w * 4), ((y + dy) * nw + dx) * 4);
+    cv.layers.set(name, out);
+  }
+  Object.assign(cv, { x0: nx0, y0: ny0, w: nw, h: nh });
+  return { dx, dy };
+}
+
+function placeOnCanvas(cv: Canvas, rect: Rect, indices: Uint8Array, palette: RGBA[]): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(cv.w * cv.h * 4);
+  const ox = rect.x0 - cv.x0, oy = rect.y0 - cv.y0;
+  for (let y = 0; y < rect.h; y++) {
+    for (let x = 0; x < rect.w; x++) {
+      const v = indices[y * rect.w + x]!;
+      if (!v) continue;
+      const c = palette[v]!;
+      out.set([c[0], c[1], c[2], 255], ((y + oy) * cv.w + x + ox) * 4);
+    }
+  }
+  return out;
+}
+
+function saveCanvas(dir: string, doc: PixartDoc, cv: Canvas): void {
+  const keep = new Set(cv.order);
+  for (const l of doc.layers) if (!keep.has(l.name)) rmSync(join(dir, l.file), { force: true });
+  doc.width = cv.w;
+  doc.height = cv.h;
+  doc.layers = cv.order.map((name) => ({ name, file: saveLayerPNG(dir, name, cv.w, cv.h, cv.layers.get(name)!) }));
+}
+
+function shiftRig(doc: PixartDoc, d: { dx: number; dy: number }): void {
+  if (doc.rig && (d.dx || d.dy)) doc.rig.origin = { x: doc.rig.origin.x + d.dx, y: doc.rig.origin.y + d.dy };
+}
+
+/** Render frames for one animation onto the canvas and register it. */
+function addFrames(
+  cv: Canvas, doc: PixartDoc, meta: CharacterMeta, spec: CharacterSpec, name: string,
+  renders: GeneratedImage[], anim: AnimationMeta,
+): string[] {
+  const g = renderOnGrid(renders, meta.grid!, spec, doc.palette as RGBA[]);
+  doc.palette = g.palette;
+  shiftRig(doc, growCanvas(cv, g.rect));
+  // Replace this animation's old frames (never the shared base).
+  const old = new RegExp(`^${name}_\\d+$`);
+  cv.order = cv.order.filter((l) => !old.test(l) || l === meta.baseLayer);
+  for (const l of [...cv.layers.keys()]) if (old.test(l) && l !== meta.baseLayer) cv.layers.delete(l);
+  const names = g.frames.map((_, i) => `${name}_${i + 1}`);
+  g.frames.forEach((indices, i) => {
+    cv.layers.set(names[i]!, placeOnCanvas(cv, g.rect, indices, g.palette));
+    cv.order.push(names[i]!);
+  });
+  doc.flipbooks = { ...(doc.flipbooks ?? {}), [name]: { fps: anim.fps, loop: anim.loop, end: anim.end, frames: [meta.baseLayer!, ...names] } };
+  meta.animations = { ...(meta.animations ?? {}), [name]: anim };
+  return [meta.baseLayer!, ...names];
 }
 
 /**
- * Generate a frame sequence for a picked asset: one image EDIT of the picked
- * render per instruction (parallel), then build aligned frames and write
- * them as layers + a flipbook. Replaces any previous sequence (v1 keeps one
- * flipbook per asset so every frame shares the sheet size).
+ * First animation on an asset: set up the grid, the canvas origin and the
+ * base frame. Simple assets keep their `body` pixels when they match the
+ * grid (pixel edits survive); characters get a `base` layer = rest pose.
+ * Session-3 single-sequence assets are migrated from their saved raw
+ * renders (no API calls).
  */
-export async function makeSequence(dir: string, provider: ImageProvider, opts: SequenceOptions): Promise<{ name: string; frames: string[]; width: number; height: number; exported: string[]; errors: string[] }> {
+function ensureBase(dir: string, meta: CharacterMeta, doc: PixartDoc, spec: CharacterSpec, original: GeneratedImage): Canvas {
+  if (meta.grid && meta.canvas && meta.baseLayer) return loadCanvas(dir, doc, meta.canvas);
+  meta.grid = gridFromBase(original, spec);
+  if (isRigged(spec.kind)) {
+    const cv = loadCanvas(dir, doc, { x0: 0, y0: 0 });
+    const flip = new Set(Object.values(doc.flipbooks ?? {}).flatMap((f) => f.frames));
+    const palette = doc.palette as RGBA[];
+    const rigLayers = doc.layers.filter((l) => !flip.has(l.name)).map((l) => ({ name: l.name, indices: indicesOf(cv.layers.get(l.name)!, palette) }));
+    const rest = bakeAnimation({ width: doc.width, height: doc.height, palette, layers: rigLayers, rig: doc.rig }, { fps: 1, loop: true, frames: [{}] })[0]!;
+    cv.layers.set("base", rest);
+    if (!cv.order.includes("base")) cv.order.push("base");
+    meta.baseLayer = "base";
+    meta.canvas = { x0: 0, y0: 0 };
+    return cv;
+  }
+  const g = renderOnGrid([original], meta.grid, spec, doc.palette as RGBA[]);
+  const legacy = meta.sequence;
+  const body = doc.layers.length === 1 && !doc.flipbooks && doc.width === g.rect.w && doc.height === g.rect.h ? doc.layers[0]!.name : null;
+  const cv: Canvas = { x0: g.rect.x0, y0: g.rect.y0, w: g.rect.w, h: g.rect.h, order: [], layers: new Map() };
+  if (body) {
+    cv.layers.set(body, loadLayerPNG(dir, doc.layers[0]!.file).rgba);
+    cv.order.push(body);
+    meta.baseLayer = body;
+  } else {
+    doc.palette = g.palette;
+    cv.layers.set("base", placeOnCanvas(cv, g.rect, g.frames[0]!, g.palette));
+    cv.order.push("base");
+    meta.baseLayer = "base";
+    doc.flipbooks = {};
+  }
+  meta.canvas = { x0: cv.x0, y0: cv.y0 };
+  if (legacy) {
+    // Session-3 sequence: rebuild from its raw renders on the new grid.
+    const renders = legacy.renders.slice(1).map((f) => decodePNGNode(new Uint8Array(readFileSync(join(dir, f)))));
+    addFrames(cv, doc, meta, spec, legacy.name, renders, {
+      template: legacy.template, instructions: legacy.instructions, fps: legacy.fps, loop: false,
+      end: SEQUENCE_TEMPLATES.find((t) => t.id === legacy.template)?.end ?? "hold", renders: legacy.renders.slice(1),
+    });
+    delete meta.sequence;
+  }
+  return cv;
+}
+
+/**
+ * Add (or regenerate) ONE named animation — attack, taunt, defeat… — without
+ * touching the others. Frames are image EDITS of the picked render (parallel)
+ * rendered on the asset's shared grid; the canvas grows (padding existing
+ * frames) if this action needs more room.
+ */
+export async function makeAnimation(dir: string, provider: ImageProvider, opts: AnimationOptions): Promise<{ name: string; frames: string[]; width: number; height: number; exported: string[] }> {
   const meta = readMeta(dir);
   if (!meta) throw new Error(`no character.json in ${dir}. Fix: create the asset with \`pixart create\` first.`);
   if (meta.picked === null) throw new Error(`no candidate picked yet. Fix: \`pixart pick ${dir} <i>\` first — frames are edits of the picked image.`);
+  const spec = validateSpec(meta.spec);
   const tpl = opts.template ? SEQUENCE_TEMPLATES.find((t) => t.id === opts.template) : undefined;
   if (opts.template && !tpl) throw new Error(`unknown template: ${opts.template}. Fix: use ${SEQUENCE_TEMPLATES.map((t) => t.id).join(", ")} or pass custom frames.`);
-  const instructions = (opts.frames?.length ? opts.frames : tpl?.frames ?? []).map((f) => f.trim()).filter(Boolean);
-  if (instructions.length === 0) throw new Error(`no frames to make. Fix: pass a template (explode, break, defeat, collect) or frame descriptions.`);
-  if (instructions.length > 7) throw new Error(`too many frames (${instructions.length}). Fix: keep sequences to 7 generated frames or fewer.`);
-  const name = (opts.name ?? tpl?.id ?? "sequence").replace(/[^a-z0-9_-]/gi, "").toLowerCase() || "sequence";
-  const fps = opts.fps ?? tpl?.fps ?? 8;
-  const spec = validateSpec(meta.spec);
-  const referencePath = join(dir, meta.candidates[meta.picked]!);
-  const reference = new Uint8Array(readFileSync(referencePath));
+  const instructions = (opts.frames?.length ? opts.frames : tpl ? templateFrames(tpl, spec.kind) : []).map((f) => f.trim()).filter(Boolean);
+  if (instructions.length === 0) throw new Error(`no frames to make. Fix: pass a template or frame descriptions.`);
+  if (instructions.length > 7) throw new Error(`too many frames (${instructions.length}). Fix: keep animations to 7 generated frames or fewer.`);
+  const name = animationName(opts.name ?? tpl?.id ?? "custom");
+  if (!name) throw new Error(`bad animation name. Fix: use letters, digits, - or _.`);
+  let doc = readPixartJson(dir);
+  if (doc.anims[name]) throw new Error(`"${name}" is already a rig clip. Fix: pick another name (e.g. ${name}2).`);
+  if (name === meta.baseLayer || name === "base" || name === "body") throw new Error(`"${name}" is reserved. Fix: pick another name.`);
+
+  const reference = new Uint8Array(readFileSync(join(dir, meta.candidates[meta.picked]!)));
   const original = decodePNGNode(reference);
   const bg = estimateBackdrop(original.rgba, original.width, original.height);
   const backdropHex = "#" + bg.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
 
+  // Paid step first, before touching disk, so a failure leaves nothing half-written.
   const settled = await Promise.allSettled(
     instructions.map((ins, i) => provider.generate({ prompt: sequenceFramePrompt(spec, ins, backdropHex), width: 1024, height: 1024, reference, seed: i })),
   );
   const errors = settled.flatMap((r, i) => (r.status === "rejected" ? [`frame ${i + 1}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`] : []));
-  if (errors.length) throw new Error(`${errors[0]} Fix: retry — every frame is needed for a consistent sheet.`);
+  if (errors.length) throw new Error(`${errors[0]} Fix: retry — every frame is needed for a consistent animation.`);
   const renders = settled.map((r) => (r as PromiseFulfilledResult<GeneratedImage>).value);
   mkdirSync(join(dir, "candidates"), { recursive: true });
   const rawFiles = renders.map((img, i) => {
@@ -239,20 +400,39 @@ export async function makeSequence(dir: string, provider: ImageProvider, opts: S
     return f;
   });
 
-  const seq = buildSequence([original, ...renders], spec);
-  const frameNames = seq.frames.map((_, i) => `${name}_${i}`);
-  const doc: PixartDoc = {
-    version: 1, width: seq.width, height: seq.height, layers: [], palette: seq.palette,
-    rig: null, anims: {}, flipbooks: { [name]: { fps, loop: false, frames: frameNames } },
-  };
-  seq.frames.forEach((indices, i) => {
-    const file = saveLayerPNG(dir, frameNames[i]!, seq.width, seq.height, rgbaOf(indices, seq.palette));
-    doc.layers.push({ name: frameNames[i]!, file });
+  doc = readPixartJson(dir);
+  const cv = ensureBase(dir, meta, doc, spec, original);
+  const frames = addFrames(cv, doc, meta, spec, name, renders, {
+    template: tpl?.id ?? null, instructions,
+    fps: opts.fps ?? tpl?.fps ?? 8, loop: opts.loop ?? tpl?.loop ?? false, end: opts.end ?? tpl?.end ?? "return",
+    renders: rawFiles,
   });
+  meta.canvas = { x0: cv.x0, y0: cv.y0 };
+  saveCanvas(dir, doc, cv);
   writePixartJson(dir, doc);
-  meta.sequence = { name, template: tpl?.id ?? null, instructions, fps, renders: [meta.candidates[meta.picked]!, ...rawFiles] };
   writeJSON(join(dir, "character.json"), meta);
-  return { name, frames: frameNames, width: seq.width, height: seq.height, exported: exportCharacter(dir), errors: [] };
+  return { name, frames, width: doc.width, height: doc.height, exported: exportCharacter(dir) };
+}
+
+/** @deprecated alias of makeAnimation (now additive, no longer replaces others). */
+export const makeSequence = makeAnimation;
+
+/** Delete one animation (its frames; the base and other animations stay). */
+export function removeAnimation(dir: string, name: string): { removed: string; remaining: string[]; exported: string[] } {
+  const meta = readMeta(dir);
+  const doc = readPixartJson(dir);
+  const fb = doc.flipbooks?.[name];
+  if (!meta || !fb) throw new Error(`no animation "${name}". Fix: \`pixart animate ${dir} --list\` to see names.`);
+  const shared = new Set(Object.entries(doc.flipbooks ?? {}).filter(([n]) => n !== name).flatMap(([, f]) => f.frames));
+  if (meta.baseLayer) shared.add(meta.baseLayer);
+  const drop = new Set(fb.frames.filter((f) => !shared.has(f)));
+  for (const l of doc.layers) if (drop.has(l.name)) rmSync(join(dir, l.file), { force: true });
+  doc.layers = doc.layers.filter((l) => !drop.has(l.name));
+  delete doc.flipbooks![name];
+  if (meta.animations) delete meta.animations[name];
+  writePixartJson(dir, doc);
+  writeJSON(join(dir, "character.json"), meta);
+  return { removed: name, remaining: Object.keys(doc.flipbooks ?? {}), exported: exportCharacter(dir) };
 }
 
 /** Change runtime effects (no regeneration, no re-pick): updates
@@ -271,7 +451,10 @@ export function exportCharacter(dir: string): string[] {
   const doc = readPixartJson(dir);
   const palette = doc.palette as RGBA[];
   const layers = doc.layers.map((l) => ({ name: l.name, indices: indicesOf(loadLayerPNG(dir, l.file).rgba, palette) }));
-  const c = { width: doc.width, height: doc.height, palette, layers, rig: doc.rig };
+  // Flipbook frames are shown one at a time; rig clips composite the rest.
+  const flipFrames = new Set(Object.values(doc.flipbooks ?? {}).flatMap((f) => f.frames));
+  const rigLayers = layers.filter((l) => !flipFrames.has(l.name));
+  const c = { width: doc.width, height: doc.height, palette, layers: rigLayers.length ? rigLayers : layers.slice(0, 1), rig: doc.rig };
   const out = join(dir, "out");
   mkdirSync(out, { recursive: true });
   const written: string[] = [];
@@ -312,8 +495,14 @@ export function exportCharacter(dir: string): string[] {
     written.push(`out/${name}.gif`, `out/${name}-sheet.png`, `out/${name}-sheet.json`);
     animations.push({
       key: name, sheet: `${name}-sheet.png`, frameWidth: doc.width, frameHeight: doc.height,
-      frames: frames.length, frameRate: fb.fps, repeat: fb.loop ? -1 : 0, autoplay: false,
+      frames: frames.length, frameRate: fb.fps, repeat: fb.loop ? -1 : 0, autoplay: false, end: fb.end ?? "hold",
     });
+  }
+  // Drop exports of animations that no longer exist.
+  const live = new Set(animations.map((a) => a.key));
+  for (const f of readdirSync(out)) {
+    const m = /^(.+?)(\.gif|-sheet\.png|-sheet\.json)$/.exec(f);
+    if (m && !live.has(m[1]!)) rmSync(join(out, f), { force: true });
   }
   if (!still) still = bakeAnimation(c, { fps: 1, loop: true, frames: [{}] })[0]!;
   writeFileSync(join(out, "preview.png"), encodePNGNode(doc.width, doc.height, still));

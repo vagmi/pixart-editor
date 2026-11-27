@@ -430,16 +430,19 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const viewLayers = useMemo<RenderLayer[]>(() => {
     // Flipbook docs (explode, defeat…): frames are layers shown ONE at a
     // time — the selected frame, solo — never composited on each other.
-    const frames = Object.values(doc?.flipbooks ?? {}).flatMap((f) => f.frames);
-    if (frames.length) {
-      const solo = selectedLayer && frames.includes(selectedLayer) ? selectedLayer : frames[0];
+    const frames = new Set(Object.values(doc?.flipbooks ?? {}).flatMap((f) => f.frames));
+    const rigLayers = layers.filter((l) => !frames.has(l.name));
+    if (frames.size && (rigLayers.length === 0 || (selectedLayer && frames.has(selectedLayer)))) {
+      const solo = selectedLayer && frames.has(selectedLayer) ? selectedLayer : [...frames][0];
       return layers.filter((l) => l.name === solo).map((l) => ({ ...l, visible: true }));
     }
-    if (!doc || !rig || rig.bones.length === 0) return layers;
-    if (!Object.values(pose).some((v) => v !== 0)) return layers;
+    // Characters with animations: rig parts composite; frame layers stay out.
+    const shown = frames.size ? rigLayers : layers;
+    if (!doc || !rig || rig.bones.length === 0) return shown;
+    if (!Object.values(pose).some((v) => v !== 0)) return shown;
     const pal = makePalette(palette);
     const stack = makeLayerStack(doc.width, doc.height, pal);
-    for (const l of layers) {
+    for (const l of shown) {
       const sl = stack.addLayer(l.name);
       sl.visible = l.visible;
       sl.buffer.data.set(l.indices);

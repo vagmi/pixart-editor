@@ -27,6 +27,25 @@ editor frame strip/timeline; handlers import `@pixart/ai` from `dist`, so
 restart the dev server after rebuilding packages (or switch the plugin to
 `ssrLoadModule` on src). Then rotations (reference-image edits).
 
+## Status (2026-11-27, session 5) — named animations (attack, taunt, …)
+
+DONE: many flipbook animations per asset, additive. Shared GRID (scale k +
+origin from the picked render) so every animation registers to the same
+pixels; canvas = union of animation rects, grows by PADDING (edits kept,
+rig origin shifted). Shared base frame (simple: `body`, characters: `base` =
+rest composite). Templates per kind: attack/taunt/hurt/defeat (living),
+jump/cast (humanoid), explode/break/collect/activate (props), custom with
+name; end = hold | return, or loop. Rig clips ignore flipbook layers.
+Phaser: `sprite.play<Name>()`; return-to-rest via
+`animationcomplete-<key>` (verified name in Phaser 4.2.1 source) → idle
+loop or frame 0. Palette growth capped by snapping new colors (<20 RGB) to
+existing ones (slime: 109 → bounded). Session-3 single sequences migrate
+from raw renders without API calls. buildSimple now renders through the
+same grid so `body` is reused pixel-for-pixel. CLI `animate` (add, --list,
+--remove), `create --animations`. Verified live: slime defeat(migrated) +
+attack + taunt; knight attack via UI; real Phaser 4.2.1: knight returns to
+idle, slime returns to rest, defeat holds.
+
 ## Status (2026-11-27, session 4) — transparency (key-out) rewrite
 
 BUG (user report): red squid on magenta lost its body — global color key

@@ -26,7 +26,7 @@ export interface PixartDoc {
   palette: RGBAColor[];
   rig: PixartRig | null;
   anims: Record<string, Clip>;
-  flipbooks?: Record<string, { fps: number; loop: boolean; frames: string[] }>;
+  flipbooks?: Record<string, { fps: number; loop: boolean; frames: string[]; end?: "hold" | "return" }>;
 }
 
 async function parse(res: Response): Promise<{ ok: boolean; error?: string } & Record<string, unknown>> {
@@ -125,6 +125,7 @@ export interface CharacterMeta {
   picked: number | null;
   warnings?: string[];
   sequence?: { name: string; template: string | null; instructions: string[]; fps: number; renders: string[] };
+  animations?: Record<string, { template: string | null; instructions: string[]; fps: number; loop: boolean; end: "hold" | "return"; renders: string[] }>;
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
@@ -151,8 +152,11 @@ export const createCharacterApi = (ws: string, spec: CharacterSpec, name?: strin
 export const addCandidateApi = (dir: string): Promise<{ file: string }> => post("/api/candidate", { dir });
 export const pickApi = (dir: string, index: number): Promise<{ layers: string[]; anims: string[]; warnings: string[]; exported: string[] }> =>
   post("/api/pick", { dir, index });
-export const sequenceApi = (dir: string, opts: { template?: string; frames?: string[]; fps?: number }): Promise<{ name: string; frames: string[]; width: number; height: number; exported: string[] }> =>
-  post("/api/sequence", { dir, ...opts });
+export interface AnimationRequest { template?: string; frames?: string[]; name?: string; fps?: number; loop?: boolean; end?: "hold" | "return" }
+export const animationApi = (dir: string, opts: AnimationRequest): Promise<{ name: string; frames: string[]; width: number; height: number; exported: string[] }> =>
+  post("/api/animation", { dir, ...opts });
+export const removeAnimationApi = (dir: string, name: string): Promise<{ removed: string; remaining: string[] }> =>
+  post("/api/animation/remove", { dir, name });
 export const effectsApi = (dir: string, effects: string[], color?: string): Promise<{ effects: string[]; color: string; exported: string[] }> =>
   post("/api/effects", { dir, effects, color });
 export async function fileText(dir: string, file: string): Promise<string> {

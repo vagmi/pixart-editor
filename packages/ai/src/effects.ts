@@ -68,6 +68,8 @@ export interface PhaserAnimation {
   /** false = one-shot sequence triggered from game code (explode, defeat);
    * the sprite rests on frame 0 and `sprite.play<Key>()` runs it. */
   autoplay?: boolean;
+  /** One-shot ending: "hold" the last frame (defeat) or "return" to rest. */
+  end?: "hold" | "return";
 }
 
 export interface PhaserManifest {
@@ -166,10 +168,22 @@ export function phaserSnippet(m: PhaserManifest): string {
   } else {
     L.push(`  const sprite = scene.add.sprite(x, y, ${JSON.stringify(m.key)});`);
   }
+  // Rest = idle loop if there is one, else frame 0 of the first sheet (every
+  // animation's frame 0 is the same base frame).
+  const idle = looping.find((a) => a.key === "idle") ?? looping[0];
+  const rest = idle
+    ? `sprite.play(${JSON.stringify(`${m.key}-${idle.key}`)})`
+    : triggered[0] ? `sprite.anims.stop(); sprite.setTexture(${JSON.stringify(`${m.key}-${triggered[0].key}`)}, 0)` : "";
   for (const a of triggered) {
     const k = JSON.stringify(`${m.key}-${a.key}`);
-    L.push(`  // Play once (holds the last frame): e.g. on hit → sprite.flash?.(); sprite.play${pascal(a.key)}();`);
-    L.push(`  sprite.play${pascal(a.key)} = () => sprite.play(${k});`);
+    const fn = `play${pascal(a.key)}`;
+    if (a.end === "return" && rest) {
+      L.push(`  // One-shot, then back to rest: sprite.${fn}()`);
+      L.push(`  sprite.${fn} = () => { sprite.play(${k}); sprite.once("animationcomplete-" + ${k}, () => { ${rest}; }); return sprite; };`);
+    } else {
+      L.push(`  // One-shot, holds the last frame: e.g. on death → sprite.flash?.(); sprite.${fn}()`);
+      L.push(`  sprite.${fn} = () => sprite.play(${k});`);
+    }
   }
   if (m.flipX) L.push(`  sprite.setFlipX(true);`);
   const filters = m.effects.filter((e) => EFFECTS.find((d) => d.id === e.id)!.type === "filter");

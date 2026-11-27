@@ -5,6 +5,7 @@
 import { closePinholes, makeLayerStack, makePalette, type RGBA } from "@pixart/core";
 import { bakeClipFrames, makeClip, type BoneDef, type Clip, type SkinBinding, type Vec } from "@pixart/rig";
 import { isRigged, type CharacterSpec } from "./character.js";
+import { gridFromBase, renderOnGrid } from "./sequence.js";
 import { addOutline, keyOutBackground, pixelize, type Pixelized } from "./pixelize.js";
 import { splitBiped, splitQuadruped, type LuminanceAt } from "./segment.js";
 
@@ -216,25 +217,14 @@ function crop(rgba: Uint8ClampedArray, w: number, box: { x: number; y: number; w
  * (a 32px rifle is ~32x12, not a 32x32 box of air).
  */
 export function buildSimple(rgba: Uint8ClampedArray, w: number, h: number, spec: CharacterSpec): BuiltCharacter {
-  const keyed = keyOutBackground(rgba, w, h);
-  const box = opaqueBounds(keyed, w, h);
-  if (!box) throw new Error(`nothing left after background removal. Fix: pick another candidate or regenerate.`);
-  const cropped = crop(keyed, w, box);
-  // 1px pad each side keeps the outline from clipping at the edges.
-  const inner = Math.max(1, spec.size - 2);
-  const k = inner / Math.max(box.w, box.h);
-  const outW = Math.max(1, Math.round(box.w * k));
-  const outH = Math.max(1, Math.round(box.h * k));
-  const px = pixelize(cropped, box.w, box.h, { outW, outH, mode: "clean", maxColors: MAX_COLORS[spec.style] });
-  const W = outW + 2;
-  const H = outH + 2;
-  const padded = new Uint8Array(W * H);
-  for (let y = 0; y < outH; y++) padded.set(px.indices.subarray(y * outW, (y + 1) * outW), (y + 1) * W + 1);
-  const outlined = addOutline({ width: W, height: H, indices: padded, palette: px.palette });
+  // Same grid path as animations, so a later animation's base frame matches
+  // this sprite pixel-for-pixel (and the artist's edits to it are kept).
+  const render = { width: w, height: h, rgba };
+  const g = renderOnGrid([render], gridFromBase(render, spec), spec);
   return {
-    width: W, height: H,
-    palette: outlined.palette.map((c) => [...c] as RGBA),
-    layers: [{ name: "body", indices: outlined.indices }],
+    width: g.rect.w, height: g.rect.h,
+    palette: g.palette.map((c) => [...c] as RGBA),
+    layers: [{ name: "body", indices: g.frames[0]! }],
     rig: null,
     anims: {},
     warnings: [],

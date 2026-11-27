@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Chip, PixelImg } from "@/components/Chip";
 import { EffectPreview, EffectsPicker } from "@/components/Effects";
 import { KindIcon } from "@/components/KindIcon";
-import { SequencePanel } from "@/components/SequencePanel";
+import { AnimationsPanel } from "@/components/AnimationsPanel";
 import { cn } from "@/lib/utils";
 import { addCandidateApi, effectsApi, exportApi, fileText, fileUrl, getCharacter, pickApi, type CharacterMeta, type PixartDoc } from "../api/client.js";
 import { href, navigate, useWorkspace } from "../router.js";
@@ -209,12 +209,13 @@ export function CharacterPage({ slug, q }: { slug: string; q: URLSearchParams })
               <p className="text-xs text-muted-foreground">On disk: <code className="break-all">{dir}/out</code></p>
             </section>
           </aside>
-          {!rigged && meta && (
-            <SequencePanel
+          {meta && (
+            <AnimationsPanel
               dir={dir} kind={meta.spec.kind} meta={meta} doc={doc} version={version}
               busy={!!busy} setBusy={setBusy}
-              onDone={async () => { await reload(); setAnim(null); }}
+              onDone={reload}
               onError={(m) => setErrors([m])}
+              onPlay={(name) => { setAnim(name); window.scrollTo({ top: 0, behavior: "smooth" }); }}
             />
           )}
           {code && (

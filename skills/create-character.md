@@ -61,23 +61,27 @@ node bin/pixart.js pick assets/pug-red-collar 2 --json
 5. After editing `layers/*.png` or `sprite.pixart.json`, re-bake exports:
    `node bin/pixart.js export assets/pug-red-collar`.
 
-6. Frame sequences (sprite sheet) for hits/destruction — each frame is an
-   image EDIT of the picked render, so it stays the same object, scale and
-   position; frame 0 is the sprite itself:
+6. Animations — as many as you need, side by side (adding one never
+   replaces another). Each frame is an image EDIT of the picked render, drawn
+   on the asset's shared grid, so all animations line up; frame 0 is the
+   sprite itself. Works for characters too (next to their rig walk/idle).
 
 ```sh
-node bin/pixart.js sequence assets/barrel explode        # red-hot → fireball → debris
-node bin/pixart.js sequence assets/crate break           # cracked → flying → pile
-node bin/pixart.js sequence assets/slime defeat          # hurt → puff → remains
-node bin/pixart.js sequence assets/coin collect          # flash → sparkles
-node bin/pixart.js sequence assets/door --frames "half open|fully open" --fps 10
-# one shot: create … --pick 0 --sequence explode
+node bin/pixart.js animate assets/slime attack           # attack | taunt | hurt | defeat
+node bin/pixart.js animate assets/knight cast            # + jump, cast for humanoids
+node bin/pixart.js animate assets/barrel explode         # explode | break | activate | collect
+node bin/pixart.js animate assets/slime --name wave --frames "raises a tentacle|waves it" --return
+node bin/pixart.js animate assets/slime --list           # what exists
+node bin/pixart.js animate assets/slime --remove taunt   # delete one
+# one shot: create … --pick 0 --animations attack,hurt,defeat
 ```
 
-   Output: `out/<name>-sheet.png` (one row, uniform frames), `<name>.gif`,
-   and Phaser code where the sprite rests on frame 0 and
-   `sprite.play<Name>()` plays once, holding the last frame. Look at the
-   frames; if one drifted, regenerate. One sequence per asset (v1).
+   Endings: attack/taunt/hurt/jump/cast **return** to rest (idle loop for
+   characters); defeat/explode/break **hold** the last frame. Override with
+   `--hold`, `--return` or `--loop`. Phaser: `sprite.playAttack()`,
+   `sprite.playDefeat()`… (one sheet per animation, same frame size).
+   Regenerating one animation replaces only that one (and pixel edits to its
+   frames). If a frame drifted, regenerate that animation.
 
 7. Change effects any time — no regeneration, rewrites phaser.js/json:
    `node bin/pixart.js effects assets/orb glow-pulse,float --color "#7df9ff"` ("none" clears).

@@ -12,19 +12,21 @@ function out(obj, text) {
 
 function help() {
   out(
-    { ok: true, commands: ["create", "pick", "export", "effects", "sequence", "init", "check", "studio", "version"] },
+    { ok: true, commands: ["create", "pick", "export", "effects", "animate", "sequence", "init", "check", "studio", "version"] },
     `pixart — local pixel-art toolkit
 
   create <workspace> --kind humanoid|quadruped|monster|item|obstacle --subject <preset|text>
          [--details "red cape"] [--size 64] [--style chunky16|nes8|gba|hd]
          [--proportions default|chibi|heroic] [--name N] [-n 4] [--pick I]
          [--spec spec.json] [--prompt "override"] [--model nano-banana]
-         [--effects glow,float] [--color "#ffd479"] [--sequence explode] [--no-enhance]
+         [--effects glow,float] [--color "#ffd479"] [--animations attack,defeat] [--no-enhance]
                                    generate candidates (no prompt writing needed;
                                    appearance is enriched by gemini-3.5-flash-lite)
-  sequence <asset-dir> <explode|break|defeat|collect> [--fps 8]
-  sequence <asset-dir> --frames "glowing red-hot|huge fireball|debris on the floor"
-                                   frame-by-frame sprite sheet (edits of the picked image)
+  animate <asset-dir> <attack|taunt|hurt|defeat|jump|cast|explode|break|collect|activate>
+          [--fps 8] [--loop] [--hold|--return]   add/regenerate ONE animation (others kept)
+  animate <asset-dir> --name wave --frames "raises a hand|waves it side to side" [--return]
+  animate <asset-dir> --remove <name> | --list
+                                   (alias: sequence) frames are edits of the picked image
   effects <asset-dir> <list> [--color "#hex"]
                                    set runtime Phaser effects (glow, glow-pulse, hit-flash,
                                    rainbow, float, spin, coin-flip, pulse; "none" clears)
@@ -61,7 +63,7 @@ if (cmd === "create") {
   if (!ws || ws.startsWith("-")) fail(`missing workspace. Fix: \`pixart create ./assets --kind quadruped --subject pug\`.`);
   // Reject anything we don't understand — silently defaulting (e.g. a
   // quoted "--kind item --subject orb" arriving as ONE arg) makes dogs.
-  const VALUED = ["--kind", "--subject", "--details", "--size", "--style", "--proportions", "--name", "-n", "--pick", "--spec", "--prompt", "--model", "--effects", "--color", "--sequence"];
+  const VALUED = ["--kind", "--subject", "--details", "--size", "--style", "--proportions", "--name", "-n", "--pick", "--spec", "--prompt", "--model", "--effects", "--color", "--sequence", "--animations"];
   const BOOL = ["--no-enhance"];
   for (let i = 1; i < rest.length; i++) {
     const a = rest[i];
@@ -70,10 +72,12 @@ if (cmd === "create") {
     fail(`unexpected argument: ${JSON.stringify(a)}. Fix: pass flags separately, e.g. --kind item --subject orb (known: ${[...VALUED, ...BOOL].join(" ")}).`);
   }
   // Validate cheap things BEFORE any paid generation or disk writes.
-  if (flag("--sequence") && flag("--pick") === undefined) fail(`--sequence needs --pick. Fix: add --pick 0 (frames are edits of the picked image).`);
-  if (flag("--sequence")) {
+  const animList = [flag("--animations"), flag("--sequence")].filter(Boolean).join(",").split(",").map((a) => a.trim()).filter(Boolean);
+  if (animList.length && flag("--pick") === undefined) fail(`--animations needs --pick. Fix: add --pick 0 (frames are edits of the picked image).`);
+  if (animList.length) {
     const { SEQUENCE_TEMPLATES } = await import("@pixart/ai");
-    if (!SEQUENCE_TEMPLATES.some((t) => t.id === flag("--sequence"))) fail(`unknown sequence: ${flag("--sequence")}. Fix: use ${SEQUENCE_TEMPLATES.map((t) => t.id).join(", ")}.`);
+    const bad = animList.filter((a) => !SEQUENCE_TEMPLATES.some((t) => t.id === a));
+    if (bad.length) fail(`unknown animation: ${bad.join(", ")}. Fix: use ${SEQUENCE_TEMPLATES.map((t) => t.id).join(", ")}.`);
   }
   const { readFileSync } = await import("node:fs");
   const { startCharacter, generateCandidates, saveCandidates, pickCandidate } = await import("@pixart/ai/workspace");
@@ -110,34 +114,52 @@ if (cmd === "create") {
     const candidates = saveCandidates(dir, images);
     const pickArg = flag("--pick");
     const picked = pickArg === undefined ? null : pickCandidate(dir, Number(pickArg));
-    let sequence = null;
-    if (flag("--sequence")) {
-      const { makeSequence } = await import("@pixart/ai/workspace");
-      if (!asJson) console.error(`[${slug}] generating ${flag("--sequence")} frames…`);
-      sequence = await makeSequence(dir, makeNanoBananaProvider({ model }), { template: flag("--sequence") });
-      picked.exported = sequence.exported;
+    const animations = [];
+    if (animList.length) {
+      const { makeAnimation } = await import("@pixart/ai/workspace");
+      // Sequential: each one may grow the shared canvas.
+      for (const a of animList) {
+        if (!asJson) console.error(`[${slug}] generating ${a} frames…`);
+        const r = await makeAnimation(dir, makeNanoBananaProvider({ model }), { template: a });
+        animations.push({ name: r.name, frames: r.frames });
+        picked.exported = r.exported;
+      }
     }
     out(
-      { ok: true, dir, slug, prompt: meta.prompt, description: meta.spec.description ?? null, candidates, errors, picked: picked ? { exported: picked.exported, warnings: picked.built.warnings } : null, sequence: sequence ? { name: sequence.name, frames: sequence.frames, width: sequence.width, height: sequence.height } : null },
+      { ok: true, dir, slug, prompt: meta.prompt, description: meta.spec.description ?? null, candidates, errors, picked: picked ? { exported: picked.exported, warnings: picked.built.warnings } : null, animations },
       `created ${dir}\n${candidates.map((c) => "  " + c).join("\n")}${errors.length ? `\nwarnings: ${errors.join("; ")}` : ""}\n` +
         (picked ? `picked ${pickArg}: ${picked.exported.join(", ")}${picked.built.warnings.length ? `\n${picked.built.warnings.join("\n")}` : ""}` : `Fix: n/a — view the PNGs, then \`pixart pick ${dir} <i>\`.`),
     );
   } catch (e) {
     fail(e instanceof Error ? e.message : String(e));
   }
-} else if (cmd === "sequence") {
+} else if (cmd === "animate" || cmd === "sequence") {
   const dir = rest[0];
   const template = rest[1] && !rest[1].startsWith("--") ? rest[1] : undefined;
-  const frames = flag("--frames");
-  if (!dir || (!template && !frames)) fail(`usage. Fix: \`pixart sequence ./assets/barrel explode\` or --frames "red-hot|fireball|debris".`);
-  const { makeSequence } = await import("@pixart/ai/workspace");
-  const { makeNanoBananaProvider } = await import("@pixart/ai/node");
+  if (!dir) fail(`usage. Fix: \`pixart animate ./assets/slime attack\` (or --list, --remove <name>, --frames "a|b").`);
+  const ws = await import("@pixart/ai/workspace");
   try {
-    const fps = flag("--fps");
-    const r = await makeSequence(dir, makeNanoBananaProvider({ model: flag("--model", "nano-banana") }), {
-      template, frames: frames ? frames.split("|") : undefined, name: flag("--name"), fps: fps === undefined ? undefined : Number(fps),
-    });
-    out({ ok: true, dir, ...r }, `${r.name}: ${r.frames.length} frames @ ${r.width}x${r.height}\n${r.exported.filter((f) => f.includes(r.name) || f.includes("phaser")).map((f) => "  " + f).join("\n")}`);
+    if (rest.includes("--list")) {
+      const meta = ws.readMeta(dir);
+      const doc = JSON.parse((await import("node:fs")).readFileSync(`${dir}/sprite.pixart.json`, "utf8"));
+      const list = Object.entries(doc.flipbooks ?? {}).map(([name, f]) => ({ name, frames: f.frames.length, fps: f.fps, loop: f.loop, end: f.end ?? "hold", template: meta?.animations?.[name]?.template ?? null }));
+      const clips = Object.keys(doc.anims ?? {});
+      out({ ok: true, dir, animations: list, rigClips: clips }, [...list.map((a) => `  ${a.name}: ${a.frames} frames @ ${a.fps}fps, ${a.loop ? "loop" : a.end}`), ...(clips.length ? [`  rig clips: ${clips.join(", ")}`] : [])].join("\n") || "  (none)");
+    } else if (flag("--remove")) {
+      const r = ws.removeAnimation(dir, flag("--remove"));
+      out({ ok: true, dir, ...r }, `removed ${r.removed}; remaining: ${r.remaining.join(", ") || "(none)"}`);
+    } else {
+      const frames = flag("--frames");
+      if (!template && !frames) fail(`usage. Fix: \`pixart animate ${dir} attack\` or --name wave --frames "raise hand|wave".`);
+      const { makeNanoBananaProvider } = await import("@pixart/ai/node");
+      const fps = flag("--fps");
+      const end = rest.includes("--hold") ? "hold" : rest.includes("--return") ? "return" : undefined;
+      const r = await ws.makeAnimation(dir, makeNanoBananaProvider({ model: flag("--model", "nano-banana") }), {
+        template, frames: frames ? frames.split("|") : undefined, name: flag("--name"),
+        fps: fps === undefined ? undefined : Number(fps), loop: rest.includes("--loop") ? true : undefined, end,
+      });
+      out({ ok: true, dir, ...r }, `${r.name}: ${r.frames.length} frames (${r.frames.join(", ")}) @ ${r.width}x${r.height}\n${r.exported.filter((f) => f.includes(r.name) || f.includes("phaser")).map((f) => "  " + f).join("\n")}`);
+    }
   } catch (e) {
     fail(e instanceof Error ? e.message : String(e));
   }

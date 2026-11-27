@@ -153,7 +153,7 @@ export async function generateImage({ prompt, model = "nano-banana" }, opts = {}
 // --- Workspace (gallery → create → candidates → pick) ----------------------
 // Same tree as `pixart create/pick/export` (shared @pixart/ai/workspace).
 import {
-  exportCharacter, generateCandidates, listCharacters, makeSequence, pickCandidate, readMeta, saveCandidates, setEffects, startCharacter,
+  exportCharacter, generateCandidates, listCharacters, makeAnimation, pickCandidate, removeAnimation, readMeta, saveCandidates, setEffects, startCharacter,
 } from "@pixart/ai/workspace";
 import { enhanceSpec, makeNanoBananaProvider } from "@pixart/ai/node";
 
@@ -235,9 +235,13 @@ export function updateEffects(rawDir, effects, color) {
   return setEffects(resolveSpriteDir(rawDir), effects, color);
 }
 
-/** Frame sequence (explode, break, defeat, collect, or custom frames). */
-export async function sequence(rawDir, opts) {
+/** Add or regenerate ONE named animation (others are kept). */
+export async function animation(rawDir, opts) {
   const dir = resolveSpriteDir(rawDir);
   const meta = readMeta(dir);
-  return makeSequence(dir, makeNanoBananaProvider({ model: meta?.model ?? "nano-banana" }), opts ?? {});
+  return makeAnimation(dir, makeNanoBananaProvider({ model: meta?.model ?? "nano-banana" }), opts ?? {});
+}
+
+export function deleteAnimation(rawDir, name) {
+  return removeAnimation(resolveSpriteDir(rawDir), name);
 }

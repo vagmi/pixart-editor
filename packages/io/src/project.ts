@@ -36,6 +36,8 @@ export interface Flipbook {
   loop: boolean;
   /** Layer names, in play order. */
   frames: string[];
+  /** One-shot ending: hold the last frame, or return to rest. */
+  end?: "hold" | "return";
 }
 
 export function blankDoc(width: number, height: number): PixartDoc {
