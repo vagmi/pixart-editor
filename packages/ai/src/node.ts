@@ -77,7 +77,7 @@ export function makeNanoBananaProvider(opts: NanoBananaOptions = {}): ImageProvi
           }],
           generationConfig: {
             responseModalities: ["TEXT", "IMAGE"],
-            imageConfig: { aspectRatio: "1:1" },
+            imageConfig: { aspectRatio: req.aspectRatio ?? "1:1" },
           },
         }),
       });
@@ -122,14 +122,49 @@ export async function enhanceSpec(raw: Partial<CharacterSpec>, opts: EnhanceOpti
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text: user }] }],
-      generationConfig: { temperature: 0.8, maxOutputTokens: 160 },
+      generationConfig: { temperature: 0.8, maxOutputTokens: 512 }, // room for internal reasoning + the phrase
     }),
   });
   if (!res.ok) throw new Error(`enhance ${res.status} (${model}). Fix: check key/quota or set GEMINI_TEXT_MODEL.`);
   const body = (await res.json()) as GenerateContentResponse;
   if (body.error) throw new Error(`enhance error: ${body.error.message ?? "unknown"}. Fix: retry or skip enhancement.`);
   const text = (body.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join(" ");
-  const description = cleanDescription(text);
+  const description = cleanDescription(text, spec.kind);
   if (description.length < 8) throw new Error(`enhance returned nothing usable. Fix: retry or skip enhancement.`);
   return { ...spec, description };
+}
+
+/**
+ * Vision check: does this image contain text (letters, words, numbers,
+ * logos, captions)? Uses the fast text model with the PNG as inline_data.
+ * Cut scenes must have no typography; callers regenerate or flag on true.
+ * Throws with Fix: on API failure (callers treat that as "unknown").
+ */
+export async function detectText(png: Uint8Array, opts: EnhanceOptions = {}): Promise<boolean> {
+  const apiKey = opts.apiKey ?? process.env["GEMINI_API_KEY"];
+  if (!apiKey) throw new Error(`missing API key. Fix: set GEMINI_API_KEY.`);
+  const model = opts.model ?? process.env["GEMINI_TEXT_MODEL"] ?? DEFAULT_TEXT_MODEL;
+  const endpoint = opts.endpoint ?? `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const res = await (opts.fetchFn ?? fetch)(endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+    body: JSON.stringify({
+      contents: [{
+        parts: [
+          { inline_data: { mime_type: "image/png", data: bytesToB64(png) } },
+          { text: "Does this image contain any readable text: letters, words, numbers, captions, titles, speech bubbles, signs with writing, logos or a watermark? Ignore pixel noise and abstract patterns. Answer with exactly one word: YES or NO." },
+        ],
+      }],
+      // A tiny budget (we once used 4) can be spent before any answer is
+      // emitted → finishReason MAX_TOKENS with no text. Leave real room.
+      generationConfig: { temperature: 0, maxOutputTokens: 256 },
+    }),
+  });
+  if (!res.ok) throw new Error(`text check ${res.status}. Fix: retry, or inspect candidates by eye.`);
+  const body = (await res.json()) as GenerateContentResponse & { candidates?: { finishReason?: string }[] };
+  const answer = (body.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("").trim().toUpperCase();
+  // Never read silence as "no text" — that made every image pass.
+  if (/^\W*YES\b/.test(answer)) return true;
+  if (/^\W*NO\b/.test(answer)) return false;
+  throw new Error(`text check gave no answer (${body.candidates?.[0]?.finishReason ?? "empty"}). Fix: retry, or inspect candidates by eye.`);
 }

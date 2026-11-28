@@ -85,7 +85,8 @@ describe("simple-asset specs", () => {
     for (const k of KINDS) {
       const spec = validateSpec({ kind: k.id });
       expect(spec.size).toBe(k.defaultSize);
-      expect(buildPrompt(spec)).toMatch(/#FF00FF|#00FF00/);
+      // Sprites need a flat key-out backdrop; cut scenes are full-bleed.
+      if (k.id !== "scene") expect(buildPrompt(spec)).toMatch(/#FF00FF|#00FF00|#0000FF/);
     }
     expect(buildPrompt(validateSpec({ kind: "item", subject: "rifle" }))).toMatch(/single isolated game item.*single item centered/);
     expect(buildPrompt(validateSpec({ kind: "monster", subject: "slime" }))).toContain("facing left");

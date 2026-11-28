@@ -27,6 +27,40 @@ editor frame strip/timeline; handlers import `@pixart/ai` from `dist`, so
 restart the dev server after rebuilding packages (or switch the plugin to
 `ssrLoadModule` on src). Then rotations (reference-image edits).
 
+## Status (2026-11-28, session 7) — cut scenes
+
+DONE: `scene` kind (own sidebar group + create card). Spec: description +
+aspect 16:9|1:1|9:16, size = long side (192–480, default 320 → 320x180).
+Prompt: full-bleed, aspect phrase, hard "absolutely no text…" clause; no
+key-out backdrop. Gemini `imageConfig.aspectRatio` now passed through.
+buildScene: center-crop to aspect, pixelize opaque (16–48 colors by style),
+index 0 kept "clear". Text check: flash-lite vision YES/NO on each
+candidate, regenerate once, else flag ("has text" badge / CLI warning).
+BUG found live: maxOutputTokens 4 → MAX_TOKENS, empty reply read as "no
+text" (a GAME OVER test image passed). Fixed: 256 tokens and silence =
+error, never "no text"; enhancer budget raised to 512 too. Phaser:
+`show<Name>(scene)` centers at the largest integer scale (verified 3x in a
+1024x600 game). Scenes are stills (no animations, v1). Editor opens at a
+fitting zoom (≈2x for 320px scenes).
+
+## Status (2026-11-27, session 6) — project studio layout
+
+DONE: project shell. LEFT: project bar (characters / props & items,
+thumbnails, anim list, "pick one" / "generating" badges, filter, New).
+SCENE (#/c/<slug>?anim=): stage = canvas SpritePlayer (integer zoom, exact
+frame rects from out/<name>-sheet.json, effects preview), BOTTOM timeline
+(rest · rig clips · animations, play/pause/step/loop, frame strip, Edit
+frames, Add animation), RIGHT properties tabs (Animation editor follows the
+selection incl. deep links · Effects · Export+Phaser code · Info/candidates).
+PIXEL EDITOR (#/c/<slug>/edit?anim=): sequence tabs, canvas, bottom frame
+strip (live in-memory thumbnails, onion skin = previous frame at 28%, , / .
+to step, looping preview), right palette/layers/rig/AI. Body-parts mode for
+rigged characters. CREATE stays full screen → returns to the new scene.
+Fixes: re-pick now clears animations (+confirm), StrictMode double-billing
+of candidates guarded (verified with a mocked route: 4 requests for 4).
+State: useCharacter hook; project list in WorkspaceProvider refreshed via
+`pixart:changed`.
+
 ## Status (2026-11-27, session 5) — named animations (attack, taunt, …)
 
 DONE: many flipbook animations per asset, additive. Shared GRID (scale k +

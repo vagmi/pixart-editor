@@ -40,6 +40,9 @@ interface ProjectContextValue {
   selectedBone: string | null;
   fk: Record<string, BonePlacement>;
   viewLayers: RenderLayer[];
+  /** Onion skin: a layer drawn faintly under the solo frame (null = off). */
+  ghostLayer: string | null;
+  setGhostLayer: (name: string | null) => void;
   open: (dir: string) => Promise<void>;
   selectLayer: (name: string) => void;
   selectColor: (index: number) => void;
@@ -143,6 +146,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const [rig, setRig] = useState<PixartRig | null>(null);
   const [pose, setPose] = useState<Pose>({});
   const [selectedBone, setSelectedBone] = useState<string | null>(null);
+  const [ghostLayer, setGhostLayer] = useState<string | null>(null);
 
   const open = useCallback(async (nextDir: string) => {
     setLoading(true);
@@ -167,6 +171,8 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       setPose({});
       setSelectedBone(nextDoc.rig?.bones[0]?.id ?? null);
       setDirty(false);
+      // Fit the canvas: 8x for small sprites, ~2x for a 320px cut scene.
+      setZoom(Math.max(1, Math.min(8, Math.floor(768 / Math.max(nextDoc.width, nextDoc.height)))));
       const rigNote = nextDoc.rig ? `, rig ${nextDoc.rig.bones.length} bones` : ", no rig";
       setStatus(`open ${nextDir}: ${nextLayers.length} layers, ${pal.length} colors${rigNote}`);
     } catch (e) {
@@ -434,7 +440,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     const rigLayers = layers.filter((l) => !frames.has(l.name));
     if (frames.size && (rigLayers.length === 0 || (selectedLayer && frames.has(selectedLayer)))) {
       const solo = selectedLayer && frames.has(selectedLayer) ? selectedLayer : [...frames][0];
-      return layers.filter((l) => l.name === solo).map((l) => ({ ...l, visible: true }));
+      const ghost = ghostLayer && ghostLayer !== solo ? layers.find((l) => l.name === ghostLayer) : undefined;
+      const soloLayers = layers.filter((l) => l.name === solo).map((l) => ({ ...l, visible: true }));
+      return ghost ? [{ ...ghost, visible: true, opacity: 0.28 }, ...soloLayers] : soloLayers;
     }
     // Characters with animations: rig parts composite; frame layers stay out.
     const shown = frames.size ? rigLayers : layers;
@@ -449,19 +457,19 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     }
     const baked = bakePose(stack, rig.bones, {}, pose, rig.bindings, rig.origin);
     return [{ visible: true, indices: baked.data }];
-  }, [doc, layers, palette, rig, pose, selectedLayer]);
+  }, [doc, layers, palette, rig, pose, selectedLayer, ghostLayer]);
 
   const value = useMemo<ProjectContextValue>(
     () => ({
       dir, doc, layers, palette, selectedLayer, selectedColor, zoom,
-      dirty, status, error, loading, interact, rig, pose, selectedBone, fk, viewLayers,
+      dirty, status, error, loading, interact, rig, pose, selectedBone, fk, viewLayers, ghostLayer, setGhostLayer,
       open, selectLayer, selectColor, setZoom, setInteract, toggleVisible,
       setPixel, moveLayer, addLayer, addColor, save,
       createRig, deleteRig, selectBone, addBone, deleteBone, updateBone,
       renameBone, setBinding, setOrigin, setBoneDelta, dragBoneTo, chainFor, resetPose,
       addLayerWithPixels, replaceRig, setPaletteColors,
     }),
-    [dir, doc, layers, palette, selectedLayer, selectedColor, zoom, dirty, status, error, loading, interact, rig, pose, selectedBone, fk, viewLayers, open, selectLayer, selectColor, toggleVisible, setPixel, moveLayer, addLayer, addColor, save, createRig, deleteRig, selectBone, addBone, deleteBone, updateBone, renameBone, setBinding, setOrigin, setBoneDelta, dragBoneTo, chainFor, resetPose, addLayerWithPixels, replaceRig, setPaletteColors],
+    [dir, doc, layers, palette, selectedLayer, selectedColor, zoom, dirty, status, error, loading, interact, rig, pose, selectedBone, fk, viewLayers, ghostLayer, open, selectLayer, selectColor, toggleVisible, setPixel, moveLayer, addLayer, addColor, save, createRig, deleteRig, selectBone, addBone, deleteBone, updateBone, renameBone, setBinding, setOrigin, setBoneDelta, dragBoneTo, chainFor, resetPose, addLayerWithPixels, replaceRig, setPaletteColors],
   );
   return <ProjectContext.Provider value={value}>{children}</ProjectContext.Provider>;
 }

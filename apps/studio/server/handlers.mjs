@@ -155,7 +155,8 @@ export async function generateImage({ prompt, model = "nano-banana" }, opts = {}
 import {
   exportCharacter, generateCandidates, listCharacters, makeAnimation, pickCandidate, removeAnimation, readMeta, saveCandidates, setEffects, startCharacter,
 } from "@pixart/ai/workspace";
-import { enhanceSpec, makeNanoBananaProvider } from "@pixart/ai/node";
+import { detectText, enhanceSpec, makeNanoBananaProvider } from "@pixart/ai/node";
+import { encodePNGNode } from "@pixart/io/node";
 
 export function resolveWorkspace(raw) {
   const ws = resolve(normalize(raw || process.env["PIXART_WORKSPACE"] || "assets"));
@@ -216,9 +217,11 @@ export async function addCandidate(rawDir) {
   const dir = resolveSpriteDir(rawDir);
   const meta = readMeta(dir);
   if (!meta) fail(`no character.json in ${dir}. Fix: create the character first.`);
-  const { images } = await generateCandidates(makeNanoBananaProvider({ model: meta.model ?? "nano-banana" }), meta.spec, 1);
-  const [file] = saveCandidates(dir, images);
-  return { file };
+  // Cut scenes must be text-free: vision-check, regenerate once, else flag.
+  const checkText = meta.spec.kind === "scene" ? (img) => detectText(encodePNGNode(img.width, img.height, img.rgba)) : undefined;
+  const { images, flags } = await generateCandidates(makeNanoBananaProvider({ model: meta.model ?? "nano-banana" }), meta.spec, 1, { checkText });
+  const [file] = saveCandidates(dir, images, flags);
+  return { file, flags: flags[0] ?? [] };
 }
 
 export function pick(rawDir, index) {

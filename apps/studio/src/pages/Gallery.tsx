@@ -1,27 +1,17 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Plus, WandSparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PixelImg } from "@/components/Chip";
 import { KindIcon } from "@/components/KindIcon";
-import { fileUrl, getWorkspace, type CharacterSummary } from "../api/client.js";
+import { fileUrl } from "../api/client.js";
 import { href, navigate, useWorkspace } from "../router.js";
 
 /** Characters in the workspace + a one-line "describe it" quick start. */
 export function GalleryPage() {
-  const { ws, setWs } = useWorkspace();
-  const [chars, setChars] = useState<CharacterSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { ws, name, characters: chars } = useWorkspace();
+  const error: string | null = null;
   const [q, setQ] = useState("");
-
-  useEffect(() => {
-    getWorkspace(ws)
-      .then((r) => {
-        if (r.ws !== ws) setWs(r.ws);
-        setChars(r.characters);
-      })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
-  }, [ws, setWs]);
 
   const quick = (e: React.FormEvent): void => {
     e.preventDefault();
@@ -45,9 +35,10 @@ export function GalleryPage() {
       </form>
 
       {error && <p role="alert" className="text-destructive whitespace-pre-wrap text-center">{error}</p>}
-      {chars && (
-        <p className="text-xs text-muted-foreground text-center">workspace: <code>{ws}</code></p>
-      )}
+      <div className="text-center space-y-1">
+        <h1 className="text-lg font-semibold">{name}</h1>
+        <p className="text-xs text-muted-foreground"><code>{ws}</code> · {chars.length} {chars.length === 1 ? "asset" : "assets"} — pick one on the left, or describe a new one</p>
+      </div>
 
       {chars && chars.length === 0 && (
         <div className="max-w-[420px] mx-auto rounded-xl border border-border bg-card p-8 text-center space-y-3">

@@ -9,7 +9,9 @@
 // sprite whose motion/sparkle comes from Phaser filters + tweens (effects).
 import { normalizeEffects, parseHexColor, type EffectId } from "./effects.js";
 
-export type CharacterKind = "humanoid" | "quadruped" | "monster" | "item" | "obstacle";
+export type CharacterKind = "humanoid" | "quadruped" | "monster" | "item" | "obstacle" | "scene";
+/** Cut scene frame shape. */
+export type SceneAspect = "16:9" | "1:1" | "9:16";
 export type CharacterView = "side";
 export type CharacterStyle = "chunky16" | "nes8" | "gba" | "hd";
 export type CharacterProportions = "default" | "chibi" | "heroic";
@@ -35,6 +37,8 @@ export interface CharacterSpec {
   effects?: EffectId[];
   /** #rrggbb for colored effects (glow). Defaults from the preset. */
   effectColor?: string;
+  /** Cut scenes only: frame shape (size = long side). */
+  aspect?: SceneAspect;
 }
 
 export interface Preset {
@@ -52,8 +56,9 @@ export interface KindInfo {
   id: CharacterKind;
   label: string;
   blurb: string;
-  /** characters are rigged + animated; assets are single sprites + effects. */
-  group: "character" | "asset";
+  /** characters are rigged + animated; assets are single sprites + effects;
+   * scenes are full-bleed illustrations (cut scenes). */
+  group: "character" | "asset" | "scene";
   /** Section title for the subject picker. */
   subjectLabel: string;
   sizes: number[];
@@ -132,6 +137,35 @@ export const OBSTACLE_SUBJECTS: Preset[] = [
   { id: "log", label: "Log", phrase: "fallen tree log" },
 ];
 
+/** One-click cut scene ideas (the description is the real input). */
+export const SCENE_SUBJECTS: Preset[] = [
+  { id: "village-dawn", label: "Village at dawn", phrase: "a quiet fantasy village at dawn, smoke rising from chimneys, a dirt road leading to the hills" },
+  { id: "throne-room", label: "Throne room", phrase: "a grand throne room with tall banners, a lone king on the throne, light pouring through high windows" },
+  { id: "campfire", label: "Campfire at night", phrase: "three adventurers resting around a campfire in a dark forest clearing under the stars" },
+  { id: "spaceship-bridge", label: "Spaceship bridge", phrase: "the bridge of a spaceship, a captain looking out of a huge window at a planet" },
+  { id: "boss-lair", label: "Boss lair", phrase: "a hero standing at the entrance of a huge lava cavern where a giant shadowy monster waits" },
+  { id: "victory", label: "Victory", phrase: "a hero raising a sword on a hilltop at sunset, the defeated enemy army retreating below" },
+  { id: "rainy-city", label: "Rainy city", phrase: "a neon-lit city street at night in the rain, a lone figure with an umbrella" },
+  { id: "farewell", label: "Farewell", phrase: "two friends saying goodbye on a wooden pier as a small boat sails toward the horizon" },
+];
+
+export const SCENE_ASPECTS: { id: SceneAspect; label: string }[] = [
+  { id: "16:9", label: "Widescreen" },
+  { id: "1:1", label: "Square" },
+  { id: "9:16", label: "Portrait" },
+];
+
+/** Pixel size of a cut scene: `size` is the long side. */
+export function sceneDims(spec: Pick<CharacterSpec, "size" | "aspect">): { w: number; h: number } {
+  const L = spec.size;
+  const S = Math.round((L * 9) / 16);
+  switch (spec.aspect ?? "16:9") {
+    case "1:1": return { w: L, h: L };
+    case "9:16": return { w: S, h: L };
+    default: return { w: L, h: S };
+  }
+}
+
 export const STYLES: (Preset & { id: CharacterStyle })[] = [
   { id: "chunky16", label: "16-bit", phrase: "chunky 16-bit pixel-art game sprite, simplified shapes, high contrast" },
   { id: "nes8", label: "8-bit", phrase: "8-bit NES-era pixel-art game sprite, very few colors, bold blocky shapes" },
@@ -153,6 +187,7 @@ export const KINDS: KindInfo[] = [
   { id: "monster", label: "Monster", blurb: "Slimes, bats, drones — sprite + effects", group: "asset", subjectLabel: "Monster", sizes: [16, 24, 32, 48, 64, 96, 128], defaultSize: 48, defaultSubject: "slime", sizeHint: "Longest side in pixels (sprite is cropped tight)." },
   { id: "item", label: "Item", blurb: "Power-ups, weapons, coins, projectiles", group: "asset", subjectLabel: "Item", sizes: [16, 24, 32, 48, 64], defaultSize: 24, defaultSubject: "powerup", sizeHint: "Longest side in pixels (sprite is cropped tight)." },
   { id: "obstacle", label: "Obstacle", blurb: "Crates, barrels, spikes, turrets", group: "asset", subjectLabel: "Obstacle", sizes: [16, 24, 32, 48, 64, 96], defaultSize: 32, defaultSubject: "crate", sizeHint: "Longest side in pixels (sprite is cropped tight)." },
+  { id: "scene", label: "Cut scene", blurb: "Story moments — wide, square or tall illustrations, no text", group: "scene", subjectLabel: "Scene", sizes: [192, 256, 320, 384, 480], defaultSize: 320, defaultSubject: "village-dawn", sizeHint: "Long side in pixels (320 widescreen = 320×180)." },
 ];
 
 export function kindInfo(kind: CharacterKind): KindInfo {
@@ -162,6 +197,10 @@ export function kindInfo(kind: CharacterKind): KindInfo {
 }
 
 /** Characters get leg split + rig + baked clips; assets do not. */
+export function isScene(kind: CharacterKind): boolean {
+  return kind === "scene";
+}
+
 export function isRigged(kind: CharacterKind): boolean {
   return kind === "humanoid" || kind === "quadruped";
 }
@@ -181,6 +220,7 @@ export const DETAIL_HINTS: Record<CharacterKind, string[]> = {
   monster: ["glowing eyes", "spiky", "armored", "toxic green", "one big eye", "metal plating"],
   item: ["gold trim", "glowing core", "letter emblem", "futuristic", "rusty", "crystal"],
   obstacle: ["rusty", "mossy", "metal bands", "cracked", "hazard stripes", "sci-fi"],
+  scene: ["at dawn", "rainy night", "dramatic lighting", "snowfall", "warm candlelight", "silhouettes against the sky", "seen from far away", "close-up"],
 };
 
 export const DEFAULT_SPEC: CharacterSpec = {
@@ -199,6 +239,7 @@ export function subjectsFor(kind: CharacterKind): Preset[] {
     case "monster": return MONSTER_SUBJECTS;
     case "item": return ITEM_SUBJECTS;
     case "obstacle": return OBSTACLE_SUBJECTS;
+    case "scene": return SCENE_SUBJECTS;
   }
 }
 
@@ -226,14 +267,22 @@ export function validateSpec(raw: Partial<CharacterSpec>): CharacterSpec {
   }
   spec.subject = spec.subject.trim().slice(0, 120);
   if (spec.details !== undefined) spec.details = String(spec.details).trim().slice(0, 300) || undefined;
-  if (spec.description !== undefined) spec.description = cleanDescription(String(spec.description)) || undefined;
-  if (!Number.isInteger(spec.size) || spec.size < 16 || spec.size > 256) {
+  if (spec.description !== undefined) spec.description = cleanDescription(String(spec.description), kind) || undefined;
+  if (!Number.isInteger(spec.size) || spec.size < 16 || spec.size > (kind === "scene" ? 512 : 256)) {
     fail(`bad size: ${spec.size}. Fix: use one of ${info.sizes.join(", ")}.`);
   }
   if (!VIEWS.some((v) => v.id === spec.view)) fail(`unsupported view: ${spec.view}. Fix: use "side" (others coming).`);
   if (!STYLES.some((s) => s.id === spec.style)) fail(`bad style: ${spec.style}. Fix: use one of ${STYLES.map((s) => s.id).join(", ")}.`);
   if (!PROPORTIONS.some((p) => p.id === spec.proportions)) {
     fail(`bad proportions: ${spec.proportions}. Fix: use one of ${PROPORTIONS.map((p) => p.id).join(", ")}.`);
+  }
+  if (kind === "scene") {
+    spec.aspect = spec.aspect ?? "16:9";
+    if (!SCENE_ASPECTS.some((a) => a.id === spec.aspect)) {
+      fail(`bad aspect: ${spec.aspect}. Fix: use ${SCENE_ASPECTS.map((a) => a.id).join(", ")}.`);
+    }
+  } else if (spec.aspect !== undefined) {
+    delete spec.aspect;
   }
   const preset = presetFor(spec);
   spec.effects = normalizeEffects(spec.effects ?? preset?.effects ?? []);
@@ -270,6 +319,8 @@ function kindClauses(spec: CharacterSpec): string[] {
       return ["single isolated game item in side view", "not held by anyone, nothing else in the frame"];
     case "obstacle":
       return ["single isolated side-scroller obstacle seen straight from the side", "solid, chunky, readable shape, nothing else in the frame"];
+    case "scene":
+      return []; // scenes use buildScenePrompt()
   }
 }
 
@@ -279,8 +330,34 @@ function kindClauses(spec: CharacterSpec): string[] {
  * - side view, facing right, legs separated → splitQuadruped/splitBiped work
  * - thick dark outline at small sizes → detail survives the downscale
  */
+const ASPECT_PHRASE: Record<SceneAspect, string> = {
+  "16:9": "wide cinematic 16:9 landscape composition",
+  "1:1": "square 1:1 composition",
+  "9:16": "tall 9:16 portrait composition",
+};
+
+/** Cut scene prompt: full-bleed illustration, aggressively text-free. */
+export function buildScenePrompt(spec: CharacterSpec): string {
+  const style = STYLES.find((s) => s.id === spec.style)!;
+  // "chunky 16-bit pixel-art game sprite, simplified shapes, …" → the subject
+  // attaches to the noun ("…illustration of X"), the look words follow.
+  const [head, ...look] = style.phrase.replace("game sprite", "illustration").split(", ");
+  const what = spec.description ?? [subjectPhrase(spec), spec.details].filter(Boolean).join(", ");
+  const { w, h } = sceneDims(spec);
+  return [
+    `${head} of ${what}`,
+    ...look,
+    "a story cutscene for a video game",
+    ASPECT_PHRASE[spec.aspect ?? "16:9"],
+    "full-bleed scene that fills the entire frame edge to edge, detailed environment, clear focal point, strong readable silhouettes",
+    w * h <= 256 * 144 ? "simple large shapes, limited palette" : "rich but limited palette, crisp pixel clusters",
+    "absolutely no text: no letters, no words, no numbers, no captions, no titles, no speech bubbles, no signs with writing, no UI, no logo, no watermark, no signature, no border, no frame",
+  ].join(", ");
+}
+
 export function buildPrompt(spec: CharacterSpec): string {
   if (spec.promptOverride?.trim()) return spec.promptOverride.trim();
+  if (spec.kind === "scene") return buildScenePrompt(spec);
   const style = STYLES.find((s) => s.id === spec.style)!;
   const props = PROPORTIONS.find((p) => p.id === spec.proportions)!;
   const parts: string[] = spec.description
@@ -325,6 +402,11 @@ export function describeSpec(spec: CharacterSpec): string {
   const subject = preset ? preset.label.toLowerCase() : spec.subject;
   const extra = spec.details ? ` (${spec.details})` : "";
   const fx = spec.effects?.length ? ` + ${spec.effects.join(", ")}` : "";
+  if (spec.kind === "scene") {
+    const { w, h } = sceneDims(spec);
+    const aspect = SCENE_ASPECTS.find((a) => a.id === (spec.aspect ?? "16:9"))?.label.toLowerCase() ?? "";
+    return `${w}×${h} ${style} ${aspect} cut scene — ${subject}${extra}`;
+  }
   return isRigged(spec.kind)
     ? `${spec.size}px ${style} ${subject}${extra}, side view${fx}`
     : `${spec.size}px ${style} ${spec.kind} — ${subject}${extra}${fx}`;
@@ -343,6 +425,7 @@ export function slugify(text: string): string {
  */
 /** Extra keywords → kind, for free text that matches no preset id. */
 const KIND_WORDS: [CharacterKind, string[]][] = [
+  ["scene", ["cutscene", "cinematic", "landscape", "panorama", "cityscape", "interior", "battlefield", "sunset", "sunrise", "skyline", "vista", "establishing", "intro", "ending", "story"]],
   ["item", ["gun", "weapon", "pickup", "powerup", "capsule", "projectile", "laser", "missile", "rocket", "bomb", "grenade", "shield", "ring", "crown", "treasure", "star", "chest", "item", "ball"]],
   ["obstacle", ["obstacle", "box", "wall", "platform", "trap", "mine", "door", "pillar", "tree", "bush", "pipe", "hazard"]],
   ["monster", ["monster", "enemy", "creature", "blob", "zombie", "demon", "spider", "snake", "worm", "jellyfish", "bird", "insect", "robot drone", "boss"]],
@@ -360,6 +443,14 @@ const EFFECT_WORDS: [EffectId, string[]][] = [
 ];
 
 export function guessSpec(text: string): Partial<CharacterSpec> {
+  const lower = text.toLowerCase();
+  // "cut scene", "scene of …", or a scene keyword → a cut scene; the whole
+  // sentence is the description. Aspect words pick the frame shape.
+  if (/\bcut ?scene\b|\bscene\b/.test(lower) || KIND_WORDS[0]![1].some((w) => new RegExp(`\\b${w}\\b`).test(lower))) {
+    const aspect: SceneAspect = /\b(portrait|vertical|tall|phone)\b/.test(lower) ? "9:16" : /\bsquare\b/.test(lower) ? "1:1" : "16:9";
+    const subject = text.trim().replace(/^(an?|the)\s+/i, "").replace(/\b(cut ?scene|scene)\s+(of|where|with)\s+/i, "").replace(/\s+for (a|my) game\.?$/i, "").trim();
+    return { kind: "scene", subject: subject || DEFAULT_SPEC.subject, aspect };
+  }
   const base = guessKindAndSubject(text);
   const words: string[] = text.toLowerCase().match(/[a-z]+/g) ?? [];
   const inferred = EFFECT_WORDS.filter(([, ws]) => ws.some((w) => words.includes(w))).map(([id]) => id);
@@ -393,11 +484,15 @@ const PIPELINE_WORDS = /\b(side[- ]view|front[- ]view|facing (left|right|forward
 
 /** Normalize an enhancer reply: one line, no wrapping quotes/labels, no
  * pipeline clauses (dropped sentence-by-sentence), <= 400 chars. */
-export function cleanDescription(text: string): string {
+/** For scenes the background IS the content; only drop style/typography talk. */
+const SCENE_PIPELINE_WORDS = /\b(pixel[- ]art|sprite|8-bit|16-bit|text|letters?|caption|title|watermark|logo)\b/i;
+
+export function cleanDescription(text: string, kind?: CharacterKind): string {
+  const banned = kind === "scene" ? SCENE_PIPELINE_WORDS : PIPELINE_WORDS;
   let t = text.replace(/\s+/g, " ").trim();
   t = t.replace(/^(description|character|output)\s*:\s*/i, "").replace(/^["'`]+|["'`]+$/g, "").trim();
   // The first clause carries the subject: never drop it.
-  const kept = t.split(/(?<=[.;])\s+|,\s+/).filter((part, i) => part && (i === 0 || !PIPELINE_WORDS.test(part)));
+  const kept = t.split(/(?<=[.;])\s+|,\s+/).filter((part, i) => part && (i === 0 || !banned.test(part)));
   t = kept.join(", ").replace(/[.;,]+$/g, "").replace(/\.,/g, ",").trim();
   return t.slice(0, 400);
 }
@@ -408,10 +503,25 @@ const ENHANCE_NOUN: Record<CharacterKind, string> = {
   monster: "monster enemy",
   item: "game item (pickup, weapon or projectile)",
   obstacle: "obstacle or prop",
+  scene: "cinematic game cutscene",
 };
 
 /** System + user text for the enhancer call (pure, so it is testable). */
 export function buildEnhanceRequest(spec: CharacterSpec): { system: string; user: string } {
+  if (spec.kind === "scene") {
+    const { w, h } = sceneDims(spec);
+    return {
+      system: [
+        "You write scene descriptions for story cutscenes that an image model will paint as small pixel-art illustrations.",
+        "Describe ONLY what is in the picture: setting, who is there and what they are doing, time of day, lighting, 2-4 dominant colors, mood, and a clear focal point.",
+        `It will be ${w}x${h} pixels, so favor big readable shapes over tiny detail.`,
+        "Never include any text, letters, signs with writing, books with visible words, speech bubbles or UI. Never mention pixels, art style or camera jargon.",
+        "Keep everything the user asked for; invent tasteful specifics only where they were vague.",
+        "Reply with one descriptive phrase starting with 'a' or 'an', at most 60 words, no quotes, no preamble.",
+      ].join(" "),
+      user: [`Scene: ${subjectPhrase(spec)}.`, spec.details ? `User's extra wishes: ${spec.details}.` : "", `Frame: ${ASPECT_PHRASE[spec.aspect ?? "16:9"]}.`].filter(Boolean).join(" "),
+    };
+  }
   const props = PROPORTIONS.find((p) => p.id === spec.proportions)!;
   const style = STYLES.find((s) => s.id === spec.style)!;
   const system = [

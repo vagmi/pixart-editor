@@ -4,7 +4,7 @@
 // A failed split degrades to a single layer + idle, never a dead end.
 import { closePinholes, makeLayerStack, makePalette, type RGBA } from "@pixart/core";
 import { bakeClipFrames, makeClip, type BoneDef, type Clip, type SkinBinding, type Vec } from "@pixart/rig";
-import { isRigged, type CharacterSpec } from "./character.js";
+import { isRigged, sceneDims, type CharacterSpec } from "./character.js";
 import { gridFromBase, renderOnGrid } from "./sequence.js";
 import { addOutline, keyOutBackground, pixelize, type Pixelized } from "./pixelize.js";
 import { splitBiped, splitQuadruped, type LuminanceAt } from "./segment.js";
@@ -231,8 +231,38 @@ export function buildSimple(rgba: Uint8ClampedArray, w: number, h: number, spec:
   };
 }
 
-/** Any kind: characters get rigged + animated, assets get a tight sprite. */
+const SCENE_COLORS: Record<CharacterSpec["style"], number> = { nes8: 16, chunky16: 32, gba: 40, hd: 48 };
+
+/**
+ * Cut scene: a full-bleed, opaque illustration. No key-out, no outline, no
+ * rig. Center-crops the render to the exact aspect, then pixelizes to the
+ * scene size with a richer palette than sprites. Index 0 stays reserved for
+ * "clear" (layers treat it as transparent), so an opaque scene never loses
+ * its first color.
+ */
+export function buildScene(rgba: Uint8ClampedArray, w: number, h: number, spec: CharacterSpec): BuiltCharacter {
+  const { w: W, h: H } = sceneDims(spec);
+  // Center crop to W:H.
+  let cw = w, ch = Math.round((w * H) / W);
+  if (ch > h) { ch = h; cw = Math.round((h * W) / H); }
+  const x0 = Math.floor((w - cw) / 2), y0 = Math.floor((h - ch) / 2);
+  const crop = new Uint8ClampedArray(cw * ch * 4);
+  for (let y = 0; y < ch; y++) crop.set(rgba.subarray(((y0 + y) * w + x0) * 4, ((y0 + y) * w + x0 + cw) * 4), y * cw * 4);
+  for (let i = 3; i < crop.length; i += 4) crop[i] = 255; // scenes are opaque
+  const px = pixelize(crop, cw, ch, { outW: W, outH: H, mode: "clean", maxColors: SCENE_COLORS[spec.style] });
+  let palette = px.palette.map((c) => [...c] as RGBA);
+  let indices = px.indices;
+  if ((palette[0]![3] ?? 255) !== 0) {
+    palette = [[0, 0, 0, 0], ...palette];
+    indices = Uint8Array.from(indices, (v) => v + 1);
+  }
+  return { width: W, height: H, palette, layers: [{ name: "body", indices }], rig: null, anims: {}, warnings: [] };
+}
+
+/** Any kind: characters get rigged + animated, assets get a tight sprite,
+ * cut scenes get a full-bleed illustration. */
 export function buildAsset(rgba: Uint8ClampedArray, w: number, h: number, spec: CharacterSpec): BuiltCharacter {
+  if (spec.kind === "scene") return buildScene(rgba, w, h, spec);
   return isRigged(spec.kind) ? buildCharacter(rgba, w, h, spec) : buildSimple(rgba, w, h, spec);
 }
 

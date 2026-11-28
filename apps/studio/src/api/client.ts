@@ -104,7 +104,7 @@ export interface CharacterSummary {
   dir: string;
   name: string;
   description: string;
-  kind: "humanoid" | "quadruped" | "monster" | "item" | "obstacle" | null;
+  kind: "humanoid" | "quadruped" | "monster" | "item" | "obstacle" | "scene" | null;
   width: number | null;
   height: number | null;
   anims: string[];
@@ -126,6 +126,7 @@ export interface CharacterMeta {
   warnings?: string[];
   sequence?: { name: string; template: string | null; instructions: string[]; fps: number; renders: string[] };
   animations?: Record<string, { template: string | null; instructions: string[]; fps: number; loop: boolean; end: "hold" | "return"; renders: string[] }>;
+  flags?: Record<string, string[]>;
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {

@@ -23,6 +23,18 @@ Characters, enemies, pickups/power-ups, weapons, projectiles, obstacles.
 
 For assets, `--size` is the LONGEST side (a 48px rifle is ~48x18).
 
+**Cut scenes** (`--kind scene`): full-bleed story illustrations, pixel-art,
+never any text. Describe the moment in `--subject` (plain words), pick
+`--aspect 16:9|1:1|9:16` and `--size` = long side (192–480; 320 widescreen →
+320x180). Every candidate is vision-checked for lettering and regenerated
+once; still-flagged ones show `warnings` / a "has text" badge — pick another.
+
+```sh
+node bin/pixart.js create assets --kind scene --aspect 16:9 --size 320 -n 2 --pick 0 \
+  --subject "the crew rowing toward a skull-shaped island at dusk"
+# → out/sprite.png (320x180) + phaser.js: showSkullIsland(scene) centers it at an integer scale
+```
+
 ## Steps
 
 1. Pick the spec. Presets keep results reliable; free text works too.

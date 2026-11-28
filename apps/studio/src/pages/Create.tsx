@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { ArrowLeft, ChevronDown, LoaderCircle, Sparkles, WandSparkles } from "lucide-react";
 import {
-  DETAIL_HINTS, KINDS, PROPORTIONS, STYLES, VIEWS,
+  DETAIL_HINTS, KINDS, PROPORTIONS, SCENE_ASPECTS, STYLES, VIEWS, sceneDims,
   buildPrompt, describeSpec, guessSpec, isRigged, kindInfo, presetFor, subjectsFor, validateSpec,
   type CharacterKind, type CharacterSpec, type EffectId,
 } from "@pixart/ai";
@@ -12,12 +12,13 @@ import { EffectPreview, EffectsPicker } from "@/components/Effects";
 import { KIND_ICONS } from "@/components/KindIcon";
 import { cn } from "@/lib/utils";
 import { createCharacterApi, enhanceSpecApi } from "../api/client.js";
-import { href, navigate, useWorkspace } from "../router.js";
+import { href, navigate, notifyProjectChanged, useWorkspace } from "../router.js";
 
 
 const GROUPS = [
   { id: "character", title: "Characters", hint: "Auto-rigged with baked walk animations." },
   { id: "asset", title: "Game assets", hint: "One tight sprite; motion and sparkle come from Phaser filters." },
+  { id: "scene", title: "Cut scenes", hint: "Story illustrations, no text." },
 ] as const;
 
 function initialSpec(q: URLSearchParams): CharacterSpec {
@@ -54,7 +55,7 @@ export function CreatePage({ q }: { q: URLSearchParams }) {
   const setKind = (kind: CharacterKind): void => {
     if (kind === spec.kind) return;
     const info = kindInfo(kind);
-    patch({ kind, subject: info.defaultSubject, size: info.defaultSize, details: undefined, ...presetDefaults(kind, info.defaultSubject) });
+    patch({ kind, subject: info.defaultSubject, size: info.defaultSize, details: undefined, aspect: kind === "scene" ? "16:9" : undefined, ...presetDefaults(kind, info.defaultSubject) });
     setCustomSubject("");
   };
 
@@ -63,6 +64,7 @@ export function CreatePage({ q }: { q: URLSearchParams }) {
   const effects = (spec.effects ?? []) as EffectId[];
   const color = spec.effectColor ?? "#ffd479";
   const rigged = isRigged(spec.kind);
+  const scene = spec.kind === "scene";
 
   const addHint = (h: string): void => {
     const cur = spec.details?.trim();
@@ -89,6 +91,7 @@ export function CreatePage({ q }: { q: URLSearchParams }) {
     try {
       const valid = validateSpec(spec);
       const { slug } = await createCharacterApi(ws, valid, undefined, model);
+      notifyProjectChanged();
       navigate(href({ page: "character", slug, q: { gen: String(count) } }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -99,15 +102,15 @@ export function CreatePage({ q }: { q: URLSearchParams }) {
   return (
     <div className="max-w-[860px] mx-auto px-6 py-6 space-y-6">
       <header className="flex items-center gap-3">
-        <Button variant="ghost" size="icon" aria-label="back to characters" onClick={() => navigate(href({ page: "gallery" }))}><ArrowLeft /></Button>
+        <Button variant="ghost" size="icon" aria-label="back to project" onClick={() => navigate(href({ page: "gallery" }))}><ArrowLeft /></Button>
         <WandSparkles className="size-5 text-ring" />
-        <h1 className="text-lg font-semibold">Create {rigged ? "character" : spec.kind}</h1>
+        <h1 className="text-lg font-semibold">Create {rigged ? "character" : scene ? "cut scene" : spec.kind}</h1>
       </header>
 
-      <div className="grid gap-5 md:grid-cols-[2fr_3fr]">
+      <div className="grid gap-5 md:grid-cols-[2fr_3fr_1.1fr]">
         {GROUPS.map((g) => (
           <Section key={g.id} title={g.title} hint={g.hint}>
-            <div className={cn("grid gap-3", g.id === "character" ? "grid-cols-2" : "grid-cols-3")} role="radiogroup" aria-label={g.title}>
+            <div className={cn("grid gap-3", g.id === "character" ? "grid-cols-2" : g.id === "scene" ? "grid-cols-1" : "grid-cols-3")} role="radiogroup" aria-label={g.title}>
               {KINDS.filter((k) => k.group === g.id).map(({ id, label, blurb }) => {
                 const Icon = KIND_ICONS[id];
                 return (
@@ -135,6 +138,24 @@ export function CreatePage({ q }: { q: URLSearchParams }) {
         ))}
       </div>
 
+      {scene ? (
+        <Section title="Describe the scene" hint="What happens, where, when. Plain words — no prompt tricks needed. Text and lettering are always kept out.">
+          <textarea
+            value={isPreset ? "" : spec.subject}
+            onChange={(e) => { setCustomSubject(e.target.value); patch({ subject: e.target.value || info.defaultSubject }); }}
+            placeholder={presetFor(spec)?.phrase ?? "e.g. the hero finds a glowing sword in a flooded temple, shafts of light from above"}
+            aria-label="scene description"
+            rows={3}
+            className={cn("w-full rounded-md border border-input bg-transparent px-3 py-2 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring resize-y", !isPreset && "border-ring")}
+          />
+          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="scene ideas">
+            <span className="text-xs text-muted-foreground self-center mr-1">Ideas:</span>
+            {presets.map((p) => (
+              <Chip key={p.id} className="h-7 text-xs" active={spec.subject === p.id} onClick={() => { setSubject(p.id); setCustomSubject(""); }} title={p.phrase}>{p.label}</Chip>
+            ))}
+          </div>
+        </Section>
+      ) : (
       <Section title={info.subjectLabel} hint="Pick one, or type your own.">
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="subject">
           {presets.map((p) => (
@@ -143,18 +164,19 @@ export function CreatePage({ q }: { q: URLSearchParams }) {
           <Input
             value={customSubject}
             onChange={(e) => { setCustomSubject(e.target.value); if (e.target.value.trim()) patch({ subject: e.target.value }); }}
-            placeholder={({ humanoid: "other… e.g. space pirate", quadruped: "other… e.g. axolotl", monster: "other… e.g. jellyfish", item: "other… e.g. laser rifle", obstacle: "other… e.g. oil drum" } as const)[spec.kind]}
+            placeholder={({ humanoid: "other… e.g. space pirate", quadruped: "other… e.g. axolotl", monster: "other… e.g. jellyfish", item: "other… e.g. laser rifle", obstacle: "other… e.g. oil drum", scene: "" } as const)[spec.kind]}
             aria-label="custom subject"
             className={cn("h-8 w-[200px]", !isPreset && "border-ring")}
           />
         </div>
       </Section>
+      )}
 
       <Section title="Details" hint="Optional. A few words is plenty — or click a suggestion.">
         <Input
           value={spec.details ?? ""}
           onChange={(e) => patch({ details: e.target.value || undefined })}
-          placeholder="e.g. red cape, glowing eyes"
+          placeholder={scene ? "e.g. at dawn, rainy, warm candlelight" : "e.g. red cape, glowing eyes"}
           aria-label="details"
           className="h-9 w-full"
         />
@@ -190,9 +212,23 @@ export function CreatePage({ q }: { q: URLSearchParams }) {
       <div className="grid gap-6 md:grid-cols-2">
         <Section title="Size" hint={info.sizeHint}>
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="size">
-            {info.sizes.map((s) => <Chip key={s} active={spec.size === s} onClick={() => patch({ size: s }, true)}>{s}px</Chip>)}
+            {info.sizes.map((s) => {
+              const d = scene ? sceneDims({ size: s, aspect: spec.aspect }) : null;
+              return <Chip key={s} active={spec.size === s} onClick={() => patch({ size: s }, true)}>{d ? `${d.w}×${d.h}` : `${s}px`}</Chip>;
+            })}
           </div>
         </Section>
+        {scene ? (
+          <Section title="Frame">
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="aspect">
+              {SCENE_ASPECTS.map((a) => (
+                <Chip key={a.id} active={spec.aspect === a.id} onClick={() => patch({ aspect: a.id }, true)}>
+                  {a.label} <span className="opacity-60 ml-1">{a.id}</span>
+                </Chip>
+              ))}
+            </div>
+          </Section>
+        ) : (
         <Section title="Camera view">
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="view">
             {VIEWS.map((v) => <Chip key={v.id} active={spec.view === v.id} onClick={() => patch({ view: v.id }, true)}>{v.label}</Chip>)}
@@ -200,6 +236,7 @@ export function CreatePage({ q }: { q: URLSearchParams }) {
             <Chip disabled title="coming soon">8 directions</Chip>
           </div>
         </Section>
+        )}
         <Section title="Style">
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="style">
             {STYLES.map((s) => <Chip key={s.id} active={spec.style === s.id} onClick={() => patch({ style: s.id }, true)}>{s.label}</Chip>)}
@@ -214,7 +251,7 @@ export function CreatePage({ q }: { q: URLSearchParams }) {
         )}
       </div>
 
-      <Section
+      {!scene && <Section
         title="Effects"
         hint={rigged ? "Optional runtime effects (Phaser 4 filters/tweens) — e.g. hit flash when damaged." : "Runtime Phaser 4 filters/tweens — the sprite stays clean; change these any time without regenerating."}
       >
@@ -226,7 +263,7 @@ export function CreatePage({ q }: { q: URLSearchParams }) {
             </EffectPreview>
           </div>
         </div>
-      </Section>
+      </Section>}
 
       <div className="rounded-lg border border-border">
         <button type="button" onClick={() => setShowAdvanced((v) => !v)} aria-expanded={showAdvanced} className="w-full flex items-center justify-between px-3 py-2 text-sm cursor-pointer">

@@ -15,11 +15,13 @@ function help() {
     { ok: true, commands: ["create", "pick", "export", "effects", "animate", "sequence", "init", "check", "studio", "version"] },
     `pixart — local pixel-art toolkit
 
-  create <workspace> --kind humanoid|quadruped|monster|item|obstacle --subject <preset|text>
+  create <workspace> --kind humanoid|quadruped|monster|item|obstacle|scene --subject <preset|text>
          [--details "red cape"] [--size 64] [--style chunky16|nes8|gba|hd]
          [--proportions default|chibi|heroic] [--name N] [-n 4] [--pick I]
          [--spec spec.json] [--prompt "override"] [--model nano-banana]
          [--effects glow,float] [--color "#ffd479"] [--animations attack,defeat] [--no-enhance]
+         [--aspect 16:9|1:1|9:16]  (scene: --size = long side, e.g. 320 → 320x180;
+                                   candidates are checked for text and regenerated once)
                                    generate candidates (no prompt writing needed;
                                    appearance is enriched by gemini-3.5-flash-lite)
   animate <asset-dir> <attack|taunt|hurt|defeat|jump|cast|explode|break|collect|activate>
@@ -63,7 +65,7 @@ if (cmd === "create") {
   if (!ws || ws.startsWith("-")) fail(`missing workspace. Fix: \`pixart create ./assets --kind quadruped --subject pug\`.`);
   // Reject anything we don't understand — silently defaulting (e.g. a
   // quoted "--kind item --subject orb" arriving as ONE arg) makes dogs.
-  const VALUED = ["--kind", "--subject", "--details", "--size", "--style", "--proportions", "--name", "-n", "--pick", "--spec", "--prompt", "--model", "--effects", "--color", "--sequence", "--animations"];
+  const VALUED = ["--kind", "--subject", "--details", "--size", "--style", "--proportions", "--name", "-n", "--pick", "--spec", "--prompt", "--model", "--effects", "--color", "--sequence", "--animations", "--aspect"];
   const BOOL = ["--no-enhance"];
   for (let i = 1; i < rest.length; i++) {
     const a = rest[i];
@@ -81,7 +83,8 @@ if (cmd === "create") {
   }
   const { readFileSync } = await import("node:fs");
   const { startCharacter, generateCandidates, saveCandidates, pickCandidate } = await import("@pixart/ai/workspace");
-  const { makeNanoBananaProvider, enhanceSpec } = await import("@pixart/ai/node");
+  const { makeNanoBananaProvider, enhanceSpec, detectText } = await import("@pixart/ai/node");
+  const { encodePNGNode } = await import("@pixart/io/node");
   try {
     const fromFile = flag("--spec") ? JSON.parse(readFileSync(flag("--spec"), "utf8")) : {};
     const size = flag("--size");
@@ -93,6 +96,7 @@ if (cmd === "create") {
         proportions: flag("--proportions"), promptOverride: flag("--prompt"),
         effects: flag("--effects") === undefined ? undefined : flag("--effects") === "none" ? [] : flag("--effects").split(","),
         effectColor: flag("--color"),
+        aspect: flag("--aspect"),
       }).filter(([, v]) => v !== undefined)),
     };
     const model = flag("--model", "nano-banana");
@@ -109,9 +113,10 @@ if (cmd === "create") {
     }
     const { dir, slug, meta } = startCharacter(ws, spec, { name: flag("--name"), model });
     if (!asJson) console.error(`[${slug}] generating ${n} candidate(s): ${meta.prompt}`);
-    const { images, errors: genErrors } = await generateCandidates(makeNanoBananaProvider({ model }), meta.spec, n);
-    const errors = [...warnings, ...genErrors];
-    const candidates = saveCandidates(dir, images);
+    const checkText = meta.spec.kind === "scene" ? (img) => detectText(encodePNGNode(img.width, img.height, img.rgba)) : undefined;
+    const { images, errors: genErrors, flags } = await generateCandidates(makeNanoBananaProvider({ model }), meta.spec, n, { checkText });
+    const errors = [...warnings, ...genErrors, ...flags.flatMap((f, i) => (f.includes("text") ? [`candidate ${i} still contains text after a retry — prefer another`] : []))];
+    const candidates = saveCandidates(dir, images, flags);
     const pickArg = flag("--pick");
     const picked = pickArg === undefined ? null : pickCandidate(dir, Number(pickArg));
     const animations = [];

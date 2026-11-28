@@ -40,6 +40,8 @@ export interface CharacterMeta {
   baseLayer?: string;
   /** Named flipbook animations and the raw renders they came from. */
   animations?: Record<string, AnimationMeta>;
+  /** Per-candidate warnings, e.g. { "candidates/c2.png": ["text"] }. */
+  flags?: Record<string, string[]>;
 }
 
 export interface AnimationMeta {
@@ -108,14 +110,16 @@ export function startCharacter(ws: string, raw: Partial<CharacterSpec>, opts: { 
   return { slug, dir, meta };
 }
 
-/** Append raw renders as candidates/cN.png. Returns their relative paths. */
-export function saveCandidates(dir: string, images: GeneratedImage[]): string[] {
+/** Append raw renders as candidates/cN.png. Returns their relative paths.
+ * `flags[i]` records problems with render i (e.g. ["text"]). */
+export function saveCandidates(dir: string, images: GeneratedImage[], flags: string[][] = []): string[] {
   const meta = readMeta(dir);
   if (!meta) throw new Error(`no character.json in ${dir}. Fix: run \`pixart create\` first.`);
   mkdirSync(join(dir, "candidates"), { recursive: true });
   const files = images.map((img, i) => {
     const file = `candidates/c${meta.candidates.length + i}.png`;
     writeFileSync(join(dir, file), encodePNGNode(img.width, img.height, img.rgba));
+    if (flags[i]?.length) meta.flags = { ...(meta.flags ?? {}), [file]: flags[i]! };
     return file;
   });
   meta.candidates.push(...files);
@@ -123,24 +127,43 @@ export function saveCandidates(dir: string, images: GeneratedImage[]): string[] 
   return files;
 }
 
+export interface CandidateOptions {
+  /** Returns true when the image contains text (cut scenes must not). A
+   * flagged render is regenerated once, then kept with a "text" flag. */
+  checkText?: (img: GeneratedImage) => Promise<boolean>;
+}
+
 /** Generate n candidates in parallel; failures are reported, not fatal. */
 export async function generateCandidates(
   provider: ImageProvider,
   spec: CharacterSpec,
   n: number,
-): Promise<{ images: GeneratedImage[]; errors: string[] }> {
+  opts: CandidateOptions = {},
+): Promise<{ images: GeneratedImage[]; errors: string[]; flags: string[][] }> {
   const prompt = buildPrompt(spec);
-  const settled = await Promise.allSettled(
-    Array.from({ length: n }, (_, i) => provider.generate({ prompt, width: 1024, height: 1024, seed: i })),
-  );
+  const aspectRatio = spec.kind === "scene" ? spec.aspect ?? "16:9" : "1:1";
+  const hasText = async (img: GeneratedImage): Promise<boolean> => {
+    if (!opts.checkText) return false;
+    try { return await opts.checkText(img); } catch { return false; } // unknown ≠ text
+  };
+  const one = async (seed: number): Promise<{ img: GeneratedImage; flags: string[] }> => {
+    let img = await provider.generate({ prompt, width: 1024, height: 1024, seed, aspectRatio });
+    if (await hasText(img)) {
+      img = await provider.generate({ prompt, width: 1024, height: 1024, seed: seed + 1000, aspectRatio });
+      if (await hasText(img)) return { img, flags: ["text"] };
+    }
+    return { img, flags: [] };
+  };
+  const settled = await Promise.allSettled(Array.from({ length: n }, (_, i) => one(i)));
   const images: GeneratedImage[] = [];
+  const flags: string[][] = [];
   const errors: string[] = [];
   for (const s of settled) {
-    if (s.status === "fulfilled") images.push(s.value);
+    if (s.status === "fulfilled") { images.push(s.value.img); flags.push(s.value.flags); }
     else errors.push(s.reason instanceof Error ? s.reason.message : String(s.reason));
   }
   if (images.length === 0) throw new Error(errors[0] ?? `no candidates. Fix: retry.`);
-  return { images, errors };
+  return { images, errors, flags };
 }
 
 function rgbaOf(indices: Uint8Array, palette: RGBA[]): Uint8ClampedArray {
@@ -174,7 +197,18 @@ export function pickCandidate(dir: string, index: number): { built: BuiltCharact
   if (!file) throw new Error(`no candidate ${index} (have ${meta.candidates.length}). Fix: pick 0..${meta.candidates.length - 1}.`);
   const img = decodePNGNode(new Uint8Array(readFileSync(join(dir, file))));
   const built = buildAsset(img.rgba, img.width, img.height, validateSpec(meta.spec));
-  writeBuilt(dir, built);
+  // Animations are edits of the PREVIOUS picked image: they no longer match,
+  // so a re-pick clears them (and their layer files) along with the grid.
+  let oldLayers: string[] = [];
+  try { oldLayers = readPixartJson(dir).layers.map((l) => l.file); } catch { /* first pick */ }
+  const doc = writeBuilt(dir, built);
+  const keep = new Set(doc.layers.map((l) => l.file));
+  for (const f of oldLayers) if (!keep.has(f)) rmSync(join(dir, f), { force: true });
+  delete meta.grid;
+  delete meta.canvas;
+  delete meta.baseLayer;
+  delete meta.animations;
+  delete meta.sequence;
   meta.picked = index;
   meta.warnings = built.warnings;
   writeJSON(join(dir, "character.json"), meta);
@@ -370,6 +404,7 @@ export async function makeAnimation(dir: string, provider: ImageProvider, opts: 
   if (!meta) throw new Error(`no character.json in ${dir}. Fix: create the asset with \`pixart create\` first.`);
   if (meta.picked === null) throw new Error(`no candidate picked yet. Fix: \`pixart pick ${dir} <i>\` first — frames are edits of the picked image.`);
   const spec = validateSpec(meta.spec);
+  if (spec.kind === "scene") throw new Error(`cut scenes are stills in v1. Fix: create another scene for the next story beat.`);
   const tpl = opts.template ? SEQUENCE_TEMPLATES.find((t) => t.id === opts.template) : undefined;
   if (opts.template && !tpl) throw new Error(`unknown template: ${opts.template}. Fix: use ${SEQUENCE_TEMPLATES.map((t) => t.id).join(", ")} or pass custom frames.`);
   const instructions = (opts.frames?.length ? opts.frames : tpl ? templateFrames(tpl, spec.kind) : []).map((f) => f.trim()).filter(Boolean);

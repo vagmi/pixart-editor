@@ -5,6 +5,8 @@ import type { RGBA } from "@pixart/core";
 export interface RenderLayer {
   visible: boolean;
   indices: Uint8Array;
+  /** < 1 = ghost (onion skin): drawn underneath at this opacity. */
+  opacity?: number;
 }
 
 function css([r, g, b, a = 255]: RGBA): string {
@@ -101,10 +103,18 @@ export function renderStack(
   flat.width = width;
   flat.height = height;
   const fctx = flat.getContext("2d")!;
-  const img = fctx.createImageData(width, height);
-  img.data.set(compositeLayers(layers, palette, width, height));
-  fctx.putImageData(img, 0, 0);
-  ctx.drawImage(flat, 0, 0, width * z, height * z);
+  const blit = (ls: RenderLayer[], alpha: number): void => {
+    const img = fctx.createImageData(width, height);
+    img.data.set(compositeLayers(ls.map((l) => ({ ...l, opacity: undefined })), palette, width, height));
+    fctx.clearRect(0, 0, width, height);
+    fctx.putImageData(img, 0, 0);
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(flat, 0, 0, width * z, height * z);
+    ctx.globalAlpha = 1;
+  };
+  // Onion-skin ghosts first, faint; then the real layers on top.
+  for (const g of layers.filter((l) => l.visible && l.opacity !== undefined && l.opacity < 1)) blit([g], g.opacity!);
+  blit(layers.filter((l) => l.opacity === undefined || l.opacity >= 1), 1);
   if (showGrid && z >= 4) {
     ctx.strokeStyle = "rgba(255,255,255,0.08)";
     ctx.lineWidth = 1;

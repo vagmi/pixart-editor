@@ -10,6 +10,8 @@ export interface GenerateRequest {
   seed?: number;
   /** PNG bytes to edit (image-to-image). Sent before the text part. */
   reference?: Uint8Array;
+  /** Model aspect ratio ("1:1" default, "16:9", "9:16"). */
+  aspectRatio?: string;
 }
 
 export interface GeneratedImage {

@@ -142,6 +142,19 @@ export function phaserSnippet(m: PhaserManifest): string {
   }
   L.push(`}`);
   L.push(``);
+  if (m.kind === "scene") {
+    // Cut scene: centered on the camera at the largest whole-number scale
+    // that fits (crisp pixels; use pixelArt: true in the game config).
+    L.push(`export function show${name}(scene) {`);
+    L.push(`  const cam = scene.cameras.main;`);
+    L.push(`  const fit = Math.min(cam.width / ${m.width}, cam.height / ${m.height});`);
+    L.push(`  return scene.add.image(cam.centerX, cam.centerY, ${JSON.stringify(m.key)})`);
+    L.push(`    .setScale(fit >= 1 ? Math.floor(fit) : fit)`);
+    L.push(`    .setScrollFactor(0)`);
+    L.push(`    .setDepth(1000);`);
+    L.push(`}`);
+    return L.join("\n") + "\n";
+  }
   L.push(`export function add${name}(scene, x, y) {`);
   const looping = m.animations.filter((a) => a.autoplay !== false);
   const triggered = m.animations.filter((a) => a.autoplay === false);

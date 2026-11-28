@@ -162,6 +162,13 @@ describe("animations (workspace)", () => {
     expect(existsSync(join(dir, "out/break-sheet.png"))).toBe(false);
     expect(existsSync(join(dir, "layers/body.png"))).toBe(true);
     expect(() => removeAnimation(dir, "nope")).toThrow(/Fix:/);
+
+    // Re-picking a candidate clears animations (they were edits of the old image).
+    pickCandidate(dir, 0);
+    expect(docOf(dir).flipbooks).toBeUndefined();
+    expect(readMeta(dir)!.animations).toBeUndefined();
+    expect(existsSync(join(dir, "layers/explode_1.png"))).toBe(false);
+    expect(existsSync(join(dir, "out/explode-sheet.png"))).toBe(false);
   });
 
   it("custom animations: name, return-to-rest code, reserved names", async () => {
