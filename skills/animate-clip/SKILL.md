@@ -1,3 +1,8 @@
+---
+name: animate-clip
+description: Bake a pixart rig Clip (per-frame bone poses) into pixel frames for custom idle/walk/attack timing. Use when hand-authoring a skeletal animation in code rather than via `pixart animate`.
+---
+
 # animate-clip
 
 Bake a `Clip` (dense per-frame poses) to pixels and export animation.
@@ -12,8 +17,8 @@ Idle, walk, attack, or VFX timing for a rigged sprite.
    timing; `loop` wraps:
 
 ```js
-import { makeClip, poseAt, bakeClip } from "@pixart/rig";
-import { bakePose } from "@pixart/rig";
+import { makeClip, poseAt, bakeClip } from "pixart-editor/rig";
+import { bakePose } from "pixart-editor/rig";
 
 const clip = makeClip(8, [
   {},                          // frame 0: rest
@@ -26,7 +31,7 @@ const clip = makeClip(8, [
 2. Sample + bake each frame headlessly (no DOM needed):
 
 ```js
-import { makeLayerStack, makePalette } from "@pixart/core";
+import { makeLayerStack, makePalette } from "pixart-editor/core";
 
 const frames = [];
 for (let i = 0; i < clip.frames.length; i++) {
@@ -36,7 +41,7 @@ for (let i = 0; i < clip.frames.length; i++) {
 }
 ```
 
-3. Export (see `export-games.md`): GIF preview via `encodeGIF`, spritesheet
+3. Export (see the `export-games` skill): GIF preview via `encodeGIF`, spritesheet
    via `packGrid` + `writeSheet`, engine frames via `writeFramesPNG`.
 
 4. Report: fps, frame count, loop, output paths.

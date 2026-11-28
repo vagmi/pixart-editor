@@ -1,3 +1,8 @@
+---
+name: generate-sprite
+description: Generate a one-off pixel-art sprite layer (tiles, props, backgrounds, VFX frames) from a text prompt with pixart's JS library and Nano Banana. Use for things create-character does not cover, e.g. tilesets or parallax backgrounds.
+---
+
 # generate-sprite
 
 Generate a pixel-art sprite with an image model, pixelize it into the project
@@ -7,7 +12,7 @@ library — no hosted pixart service, no uploads.
 ## When to use
 
 Props, tiles, VFX frames from a text prompt. **Characters and creatures:
-use `create-character` instead** (no prompt writing, auto-rig + walk).
+use the `create-character` skill instead** (no prompt writing, auto-rig + walk).
 
 ## Inputs
 
@@ -23,9 +28,9 @@ use `create-character` instead** (no prompt writing, auto-rig + walk).
 2. Generate, pixelize, save:
 
 ```js
-import { makeNanoBananaProvider } from "@pixart/ai/node"; // Nano Banana = Gemini image; key from GEMINI_API_KEY
-import { pixelize } from "@pixart/ai";
-import { blankDoc, writePixartJson, saveLayerPNG, readPixartJson, loadLayerPNG } from "@pixart/io/project";
+import { makeNanoBananaProvider } from "pixart-editor/ai/node"; // Nano Banana = Gemini image; key from GEMINI_API_KEY
+import { pixelize } from "pixart-editor/ai";
+import { blankDoc, writePixartJson, saveLayerPNG, readPixartJson, loadLayerPNG } from "pixart-editor/io/project";
 import { existsSync } from "node:fs";
 
 const provider = makeNanoBananaProvider({ model: "nano-banana" }); // or "nano-banana-pro"
@@ -63,6 +68,26 @@ function rgbaFrom(px, doc) {
    Generate masters at >= 128x128 (`outW`/`outH`); downscale only for engine
    export variants, never for the master.
 4. Report: prompt, seed, palette size (+1 for outline), layer file. Seeds make reruns reproducible.
+
+## Tiles (platforms, ground, walls)
+
+Tiles are the exception to the 128px master rule: render straight to the
+tile size (16 or 32) in `faithful` mode so colors survive, and prompt for a
+flat, edge-to-edge texture:
+
+```js
+const img = await provider.generate({
+  prompt: "pixel art seamless square ground tile texture, flat front view, no perspective, top quarter green grass with a jagged lower edge, bottom brown dirt with small pebbles, fills the entire frame edge to edge, 16-bit platformer style",
+  width: 256, height: 256, seed: 7,
+});
+const out = pixelize(img.rgba, img.width, img.height, { outW: 32, outH: 32, mode: "faithful", palette: [] });
+// save as above → assets/tile-ground/layers/body.png
+```
+
+Check it tiles (place two side by side and look). There is no `out/phaser.js`
+for these: in Vite, `import groundUrl from "../assets/tile-ground/layers/body.png"`
+then `this.load.image("ground", groundUrl)`. Derive variants (dirt fill,
+platform caps) by cropping in a canvas texture rather than generating more.
 
 ## Rules
 

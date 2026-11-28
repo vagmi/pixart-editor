@@ -1,3 +1,8 @@
+---
+name: rig-character
+description: Add or edit a 2D bone rig (FK/IK, two-bone, FABRIK) on a pixart sprite so it can be posed. Use when a character's auto-rig is missing or needs custom bones.
+---
+
 # rig-character
 
 Add a 2D bone rig to a sprite so it can be posed with IK. Pixel space,
@@ -16,7 +21,7 @@ Character, creature, or prop with limbs that must move (walk, attack, wave).
 2. Define the rig (parents listed before children is fine, any order works):
 
 ```js
-import { forwardKinematics, solveTwoBone, solveFABRIK, bakePose } from "@pixart/rig";
+import { forwardKinematics, solveTwoBone, solveFABRIK, bakePose } from "pixart-editor/rig";
 
 const bones = [
   { id: "body", parent: null, restAngle: 0, length: 0, minAngle: 0, maxAngle: 0 },

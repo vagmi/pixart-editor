@@ -15,7 +15,7 @@ import { loadLayerPNG, readPixartJson, saveLayerPNG, writePixartJson, type Pixar
 import { encodeGIF, packGrid } from "@pixart/export";
 import { bakeAnimation, buildAsset, opaqueBounds, type BuiltCharacter } from "./build.js";
 import { buildPrompt, describeSpec, isRigged, slugify, validateSpec, type CharacterSpec } from "./character.js";
-import { makeManifest, normalizeEffects, parseHexColor, phaserSnippet, type EffectId, type PhaserAnimation } from "./effects.js";
+import { makeManifest, normalizeEffects, parseHexColor, phaserSnippet, phaserTypes, type EffectId, type PhaserAnimation } from "./effects.js";
 import { SEQUENCE_TEMPLATES, gridFromBase, renderOnGrid, sequenceFramePrompt, templateFrames, type AnimationEnd, type Grid, type Rect } from "./sequence.js";
 import { estimateBackdrop } from "./pixelize.js";
 import type { GeneratedImage, ImageProvider } from "./pixelize.js";
@@ -557,7 +557,8 @@ export function exportCharacter(dir: string): string[] {
   });
   writeJSON(join(out, "phaser.json"), manifest);
   writeFileSync(join(out, "phaser.js"), phaserSnippet(manifest));
-  written.unshift("out/preview.png", "out/sprite.png", "out/phaser.json", "out/phaser.js");
+  writeFileSync(join(out, "phaser.d.ts"), phaserTypes(manifest));
+  written.unshift("out/preview.png", "out/sprite.png", "out/phaser.json", "out/phaser.js", "out/phaser.d.ts");
   return written;
 }
 

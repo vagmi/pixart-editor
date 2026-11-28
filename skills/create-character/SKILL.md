@@ -1,3 +1,8 @@
+---
+name: create-character
+description: Create finished pixel-art game assets (rigged+animated humanoid/quadruped characters, monsters, items, obstacles, cut scenes) with the pixart CLI — no prompt writing. Use for heroes, enemies, pickups, weapons, projectiles, obstacles, story illustrations, and adding attack/hurt/jump/defeat animations or Phaser glow/float effects.
+---
+
 # create-character
 
 Make a finished pixel-art game asset from a few structured choices:
@@ -11,7 +16,7 @@ can open and tweak it afterwards.
 ## When to use
 
 Characters, enemies, pickups/power-ups, weapons, projectiles, obstacles.
-(Tiles/backgrounds/one-off VFX frames: `generate-sprite`.)
+(Tiles/backgrounds/one-off VFX frames: the `generate-sprite` skill.)
 
 | kind | presets | output |
 |---|---|---|
@@ -30,7 +35,7 @@ never any text. Describe the moment in `--subject` (plain words), pick
 once; still-flagged ones show `warnings` / a "has text" badge — pick another.
 
 ```sh
-node bin/pixart.js create assets --kind scene --aspect 16:9 --size 320 -n 2 --pick 0 \
+npx pixart create assets --kind scene --aspect 16:9 --size 320 -n 2 --pick 0 \
   --subject "the crew rowing toward a skull-shaped island at dusk"
 # → out/sprite.png (320x180) + phaser.js: showSkullIsland(scene) centers it at an integer scale
 ```
@@ -52,7 +57,7 @@ node bin/pixart.js create assets --kind scene --aspect 16:9 --size 320 -n 2 --pi
    `--no-enhance` to skip):
 
 ```sh
-node bin/pixart.js create assets --kind quadruped --subject pug \
+npx pixart create assets --kind quadruped --subject pug \
   --details "red collar" --size 64 -n 4 --json
 # → { dir: "assets/pug-red-collar", candidates: ["candidates/c0.png", …] }
 ```
@@ -61,7 +66,7 @@ node bin/pixart.js create assets --kind quadruped --subject pug \
    with the clearest side view and visibly separated legs:
 
 ```sh
-node bin/pixart.js pick assets/pug-red-collar 2 --json
+npx pixart pick assets/pug-red-collar 2 --json
 # → layers, anims (idle, walk[, gallop]), out/*.gif + sheets, warnings
 ```
 
@@ -71,7 +76,7 @@ node bin/pixart.js pick assets/pug-red-collar 2 --json
    `create` again) — idle-only is a valid fallback, not an error.
 
 5. After editing `layers/*.png` or `sprite.pixart.json`, re-bake exports:
-   `node bin/pixart.js export assets/pug-red-collar`.
+   `npx pixart export assets/pug-red-collar`.
 
 6. Animations — as many as you need, side by side (adding one never
    replaces another). Each frame is an image EDIT of the picked render, drawn
@@ -79,12 +84,12 @@ node bin/pixart.js pick assets/pug-red-collar 2 --json
    sprite itself. Works for characters too (next to their rig walk/idle).
 
 ```sh
-node bin/pixart.js animate assets/slime attack           # attack | taunt | hurt | defeat
-node bin/pixart.js animate assets/knight cast            # + jump, cast for humanoids
-node bin/pixart.js animate assets/barrel explode         # explode | break | activate | collect
-node bin/pixart.js animate assets/slime --name wave --frames "raises a tentacle|waves it" --return
-node bin/pixart.js animate assets/slime --list           # what exists
-node bin/pixart.js animate assets/slime --remove taunt   # delete one
+npx pixart animate assets/slime attack           # attack | taunt | hurt | defeat
+npx pixart animate assets/knight cast            # + jump, cast for humanoids
+npx pixart animate assets/barrel explode         # explode | break | activate | collect
+npx pixart animate assets/slime --name wave --frames "raises a tentacle|waves it" --return
+npx pixart animate assets/slime --list           # what exists
+npx pixart animate assets/slime --remove taunt   # delete one
 # one shot: create … --pick 0 --animations attack,hurt,defeat
 ```
 
@@ -96,15 +101,34 @@ node bin/pixart.js animate assets/slime --remove taunt   # delete one
    frames). If a frame drifted, regenerate that animation.
 
 7. Change effects any time — no regeneration, rewrites phaser.js/json:
-   `node bin/pixart.js effects assets/orb glow-pulse,float --color "#7df9ff"` ("none" clears).
+   `npx pixart effects assets/orb glow-pulse,float --color "#7df9ff"` ("none" clears).
 
 ## Using it in Phaser 4
 
-`out/phaser.js` exports `preload<Name>(scene, baseUrl)` and
-`add<Name>(scene, x, y)` (returns the sprite; `sprite.flash()` exists when
-hit-flash is on). `out/phaser.json` has the same data for engines/agents:
-image, size, suggested arcade body (opaque bounds), spritesheet animations,
-effects. Filters need the WebGL renderer. Verified against Phaser 4.2.1.
+`out/phaser.js` (+ `out/phaser.d.ts` for TypeScript) exports
+`preload(scene, baseUrl?)`, `add(scene, x, y)` (scenes: `show(scene)`) plus
+named aliases `preload<Name>` / `add<Name>`, and `key`, `size`, `body`,
+`animations`. Image URLs are `new URL("./sprite.png", import.meta.url)`, so
+**import it straight from the workspace** — Vite/webpack bundle the PNGs, no
+copying to `public/`:
+
+```ts
+import * as knight from "../assets/knight/out/phaser.js";
+preload() { knight.preload(this); }
+create() {
+  const hero = knight.add(this, 100, 100);           // plays idle
+  this.physics.add.existing(hero);
+  (hero.body as Phaser.Physics.Arcade.Body)
+    .setSize(knight.body.width, knight.body.height)
+    .setOffset(knight.body.offsetX, knight.body.offsetY);
+  hero.play(`${knight.key}-walk`);                    // rig anims: <key>-idle|walk|gallop
+  // after `pixart animate assets/knight attack`: hero.playAttack()
+}
+```
+
+`out/phaser.json` has the same data for engines/agents. Filters need the
+WebGL renderer; use `pixelArt: true` in the game config. Pass `baseUrl` only
+if you serve the files yourself (must end in `/`). Verified against Phaser 4.2.1.
 
 ## Output tree
 
@@ -113,15 +137,16 @@ assets/<slug>/character.json      spec + compiled prompt + candidates + picked
 assets/<slug>/candidates/cN.png   raw renders
 assets/<slug>/sprite.pixart.json  layers, palette, rig, anims (Clip.offsets = bob)
 assets/<slug>/layers/*.png
-assets/<slug>/out/                sprite.png, phaser.js, phaser.json,
+assets/<slug>/out/                sprite.png, phaser.js, phaser.d.ts, phaser.json,
                                   <anim>.gif + <anim>-sheet.png/.json (characters)
 ```
 
 ## Library (same thing, in code)
 
 ```js
-import { startCharacter, generateCandidates, saveCandidates, pickCandidate } from "@pixart/ai/workspace";
-import { makeNanoBananaProvider, enhanceSpec } from "@pixart/ai/node";
+// npm install github:vagmi/pixart-editor  (Node >= 22; GEMINI_API_KEY in env)
+import { startCharacter, generateCandidates, saveCandidates, pickCandidate } from "pixart-editor/ai/workspace";
+import { makeNanoBananaProvider, enhanceSpec } from "pixart-editor/ai/node";
 
 const spec = await enhanceSpec({ kind: "humanoid", subject: "wizard", details: "purple hat", size: 48 });
 const { dir, meta } = startCharacter("assets", spec);
@@ -133,7 +158,7 @@ const { built, exported } = pickCandidate(dir, 0);
 ## Rules
 
 - Prefer presets + short details over long free text; humans open these in
-  `node bin/pixart.js studio assets` to pick, tweak and re-export.
+  `npx pixart studio assets` to pick, tweak and re-export.
 - Side view only in v1 (rotations later). Pink/purple subjects automatically
   get a green backdrop — don't fight it with `--prompt`.
 - `--prompt` overrides the compiled prompt and voids the auto-rig

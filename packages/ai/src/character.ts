@@ -414,7 +414,11 @@ export function describeSpec(spec: CharacterSpec): string {
 
 /** Filesystem-safe slug: "Cute Pug!" → "cute-pug". */
 export function slugify(text: string): string {
-  const s = text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  const full = text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  let s = full.slice(0, 40);
+  // Cut at a word boundary ("…-wooden-p" → "…-wooden") unless that leaves too little.
+  if (full.length > 40 && full[40] !== "-" && s.lastIndexOf("-") >= 12) s = s.slice(0, s.lastIndexOf("-"));
+  s = s.replace(/-+$/g, "");
   return s || "character";
 }
 

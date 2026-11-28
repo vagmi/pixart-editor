@@ -1,0 +1,11 @@
+{
+  "name": "pixart",
+  "owner": { "name": "vagmi" },
+  "plugins": [
+    {
+      "name": "pixart",
+      "source": "./",
+      "description": "Pixel-art game assets for agents: characters, monsters, items, cut scenes, animations and Phaser 4 export via the pixart CLI."
+    }
+  ]
+}

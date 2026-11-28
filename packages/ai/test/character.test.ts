@@ -58,6 +58,10 @@ describe("helpers", () => {
     expect(describeSpec(validateSpec({ subject: "pug", details: "red collar" }))).toBe("64px 16-bit pug (red collar), side view");
     expect(slugify("Cute Pug!!  #2")).toBe("cute-pug-2");
     expect(slugify("***")).toBe("character");
+    // long names cut at a word boundary, never mid-word or with a trailing dash
+    expect(slugify("goal flag on a pole red pennant, wooden pole")).toBe("goal-flag-on-a-pole-red-pennant-wooden");
+    expect(slugify("dog a cute astronaut pug that has a orb in space")).toBe("dog-a-cute-astronaut-pug-that-has-a-orb");
+    expect(slugify("x".repeat(60))).toBe("x".repeat(40));
   });
   it("guesses kind + preset from a one-liner", () => {
     expect(guessSpec("A cute little pug for a game")).toEqual({ kind: "quadruped", subject: "pug", details: "cute little" });

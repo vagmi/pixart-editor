@@ -16,7 +16,7 @@ export type {
 export { buildCharacter, buildSimple, buildScene, buildAsset, opaqueBounds, rigPixelized, pixelizeForSpec, bakeAnimation, scaleMask, SEGMENT_SIZE } from "./build.js";
 export { SEQUENCE_TEMPLATES, templatesFor, templateFrames, sequenceFramePrompt, buildSequence, unifyPalettes, gridFromBase, renderOnGrid } from "./sequence.js";
 export type { SequenceTemplate, SequenceFrames, RenderInput, AnimationEnd, Grid, Rect, GridFrames } from "./sequence.js";
-export { EFFECTS, isEffectId, normalizeEffects, parseHexColor, makeManifest, phaserSnippet } from "./effects.js";
+export { EFFECTS, isEffectId, normalizeEffects, parseHexColor, makeManifest, phaserSnippet, phaserTypes, pascal } from "./effects.js";
 export type { EffectId, EffectDef, PhaserManifest, PhaserAnimation } from "./effects.js";
 export type { BuiltCharacter, BuiltLayer } from "./build.js";
 export type {

@@ -1,14 +1,82 @@
 {
   "name": "pixart-editor",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
+  "description": "AI-enabled pixel-art toolkit for games: CLI, studio, JS library and agent skills.",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vagmi/pixart-editor.git"
+  },
+  "bin": {
+    "pixart": "bin/pixart.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/ai.d.ts",
+      "default": "./dist/ai.js"
+    },
+    "./core": {
+      "types": "./dist/core.d.ts",
+      "default": "./dist/core.js"
+    },
+    "./rig": {
+      "types": "./dist/rig.d.ts",
+      "default": "./dist/rig.js"
+    },
+    "./io": {
+      "types": "./dist/io.d.ts",
+      "default": "./dist/io.js"
+    },
+    "./io/node": {
+      "types": "./dist/io/node.d.ts",
+      "default": "./dist/io/node.js"
+    },
+    "./io/project": {
+      "types": "./dist/io/project.d.ts",
+      "default": "./dist/io/project.js"
+    },
+    "./io/browser": {
+      "types": "./dist/io/browser.d.ts",
+      "default": "./dist/io/browser.js"
+    },
+    "./export": {
+      "types": "./dist/export.d.ts",
+      "default": "./dist/export.js"
+    },
+    "./export/node": {
+      "types": "./dist/export/node.d.ts",
+      "default": "./dist/export/node.js"
+    },
+    "./ai": {
+      "types": "./dist/ai.d.ts",
+      "default": "./dist/ai.js"
+    },
+    "./ai/node": {
+      "types": "./dist/ai/node.d.ts",
+      "default": "./dist/ai/node.js"
+    },
+    "./ai/workspace": {
+      "types": "./dist/ai/workspace.d.ts",
+      "default": "./dist/ai/workspace.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin/",
+    "dist/",
+    "skills/",
+    ".claude-plugin/",
+    "README.md"
+  ],
   "workspaces": [
     "packages/*",
     "apps/*"
   ],
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present && node scripts/build-dist.mjs",
+    "build:dist": "node scripts/build-dist.mjs",
+    "prepare": "node scripts/build-dist.mjs",
     "test": "vitest run",
     "studio": "npm run dev -w pixart-studio",
     "check": "node bin/pixart.js check --json"
@@ -16,18 +84,18 @@
   "engines": {
     "node": ">=22"
   },
+  "dependencies": {
+    "pngjs": "^7.0.0"
+  },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@vitejs/plugin-react": "^6.3.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
-    "vitest": "^5.1.2"
-  },
-  "dependencies": {
+    "vitest": "^5.1.2",
     "@types/pngjs": "^6.0.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "pngjs": "^7.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }

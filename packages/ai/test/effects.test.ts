@@ -2,7 +2,7 @@ import { mkdtempSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { makeManifest, normalizeEffects, parseHexColor, phaserSnippet, type PhaserManifest } from "../src/effects.js";
+import { makeManifest, normalizeEffects, parseHexColor, pascal, phaserSnippet, phaserTypes, type PhaserManifest } from "../src/effects.js";
 import { buildSimple, opaqueBounds } from "../src/build.js";
 import { buildPrompt, guessSpec, validateSpec, KINDS } from "../src/character.js";
 import { generateCandidates, pickCandidate, readMeta, saveCandidates, setEffects, startCharacter } from "../src/workspace.js";
@@ -31,8 +31,10 @@ function run(m: PhaserManifest): { calls: string[]; sprite: Record<string, unkno
     time: { delayedCall: (_ms: number, fn: () => void) => delayed.push(fn) },
     anims: { exists: () => false, create: (c: { key: string }) => calls.push(`anim(${c.key})`), generateFrameNumbers: () => [] },
   };
-  const js = phaserSnippet(m).replace(/^export /gm, "");
-  const name = m.key.replace(/(^|[^a-zA-Z0-9]+)([a-zA-Z0-9])/g, (_: string, __: string, c: string) => c.toUpperCase());
+  // new Function can't parse import.meta / export lists: stand in a module URL.
+  const js = phaserSnippet(m).replace(/^export \{[^}]*\};$/gm, "").replace(/^export /gm, "")
+    .replaceAll("import.meta.url", JSON.stringify(`http://game.test/assets/${m.key}/out/phaser.js`));
+  const name = pascal(m.key);
   // eslint-disable-next-line @typescript-eslint/no-implied-eval
   const mod = new Function(`${js}; return { preload: preload${name}, add: add${name} };`)() as { preload: (s: unknown) => void; add: (s: unknown, x: number, y: number) => unknown };
   mod.preload(scene);
@@ -42,6 +44,36 @@ function run(m: PhaserManifest): { calls: string[]; sprite: Record<string, unkno
 }
 
 const body = { width: 10, height: 8, offsetX: 1, offsetY: 2 };
+
+describe("phaser codegen (consumer usability)", () => {
+  it("truncated / odd slugs still yield valid identifiers", () => {
+    expect(pascal("dog-a-cute-astronaut-pug-that-has-a-orb-")).toBe("DogACuteAstronautPugThatHasAOrb");
+    expect(pascal("3-coins")).toBe("_3Coins");
+    expect(pascal("---")).toBe("Asset");
+    const m = makeManifest({ key: "dog-a-cute-astronaut-pug-that-has-a-orb-", kind: "item", width: 8, height: 8, body });
+    expect(() => run(m)).not.toThrow();
+  });
+
+  it("module-relative URLs by default (bundler-friendly), baseUrl overrides", () => {
+    const js = phaserSnippet(makeManifest({ key: "coin", kind: "item", width: 8, height: 8, body }));
+    expect(js).toContain(`"sprite.png": new URL("./sprite.png", import.meta.url).href`);
+    expect(js).toContain("export { preloadCoin as preload };");
+    expect(js).toContain("export { addCoin as add };");
+    expect(js).toContain(`export const key = "coin";`);
+  });
+
+  it("emits matching TypeScript declarations", () => {
+    const m = makeManifest({
+      key: "slime", kind: "monster", width: 32, height: 32, body, effects: ["hit-flash"],
+      animations: [{ key: "attack", sheet: "attack-sheet.png", frameWidth: 32, frameHeight: 32, frames: 4, frameRate: 8, repeat: 0, autoplay: false, end: "return" }],
+    });
+    const dts = phaserTypes(m);
+    expect(dts).toContain("export declare function preloadSlime(scene: Scene, baseUrl?: string): void;");
+    expect(dts).toContain("playAttack(): this;");
+    expect(dts).toContain("flash(ms?: number): void;");
+    expect(dts).toContain("export declare function addSlime(scene: Scene, x: number, y: number): SlimeSprite;");
+  });
+});
 
 describe("effects", () => {
   it("normalizes lists (dedupe conflicts, stable order, Fix: on unknown)", () => {
@@ -54,7 +86,7 @@ describe("effects", () => {
   it("generated code drives the Phaser 4 filter + tween API", () => {
     const m = makeManifest({ key: "power-orb", kind: "item", width: 20, height: 20, body, effects: ["glow-pulse", "float", "hit-flash", "rainbow"], color: "#7DF9FF" });
     const { calls, tick } = run(m);
-    expect(calls).toContain("image(power-orb,assets/power-orb/out/sprite.png)");
+    expect(calls).toContain("image(power-orb,http://game.test/assets/power-orb/out/sprite.png)");
     expect(calls.indexOf("enableFilters")).toBeLessThan(calls.findIndex((c) => c.startsWith("addGlow")));
     expect(calls).toContain("addGlow(8255999,2,0,1)"); // 0x7df9ff
     expect(calls).toContain("pad(-16,-16,16,16)"); // enlarge: left/top negative (Phaser 4 Rectangle)
